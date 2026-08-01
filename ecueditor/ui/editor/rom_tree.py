@@ -74,6 +74,30 @@ class RomTreePanel(QWidget):
         }
         self._expanded = {k: v for k, v in self._expanded.items() if k[0] != rid}
 
+    def replace_rom(self, current: RomImage, replacement: RomImage) -> None:
+        """Replace one open ROM while retaining its section/category expansion state."""
+        index = self._roms.index(current)
+        self._capture_expanded_state()
+        current_id = id(current)
+        replacement_id = id(replacement)
+        expanded = {
+            (replacement_id, *key[1:]): value
+            for key, value in self._expanded.items()
+            if key[0] == current_id
+        }
+        self._roms[index] = replacement
+        self._dirty = {key for key in self._dirty if key[0] != current_id}
+        self._failed.discard(current_id)
+        self._expanded = {
+            key: value
+            for key, value in self._expanded.items()
+            if key[0] != current_id
+        }
+        self._expanded.update(expanded)
+        self.refresh_rom_status(replacement)
+        self.tree.clear()
+        self._rebuild()
+
     def rom_count(self) -> int:
         return len(self._roms)
 
@@ -131,9 +155,7 @@ class RomTreePanel(QWidget):
             label += " ●"
         return label
 
-    def _rebuild(self) -> None:
-        # Capture category expansion before the tree is torn down (D-something: filtering /
-        # status refreshes must not collapse categories the user opened).
+    def _capture_expanded_state(self) -> None:
         for i in range(self.tree.topLevelItemCount()):
             root = self.tree.topLevelItem(i)
             if root is None:
@@ -156,6 +178,11 @@ class RomTreePanel(QWidget):
                     self._expanded[
                         (id(rom), rom.sections[0].key, child.text(0))
                     ] = child.isExpanded()
+
+    def _rebuild(self) -> None:
+        # Capture category expansion before the tree is torn down (D-something: filtering /
+        # status refreshes must not collapse categories the user opened).
+        self._capture_expanded_state()
         self.tree.clear()
         self._leaf_items = {}
         self._section_leaf_items = {}

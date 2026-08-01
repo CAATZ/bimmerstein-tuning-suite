@@ -209,13 +209,26 @@ class BitwiseSwitchTable(Table):
 def _little_endian(endian: str | None, endian_default: str) -> bool:
     return (endian or endian_default) == "little"
 
+
+def cell_file_offsets(
+    memory_model: MemoryModel,
+    storage_address: int,
+    storage_type: str,
+) -> tuple[int, ...]:
+    return tuple(
+        memory_model.file_offset(storage_address + byte)
+        for byte in range(storage.storage_width(storage_type))
+    )
+
+
 def _read_cells(image, memory_model: MemoryModel, sa: int, count: int, storage_type: str,
                 little_endian: bool, scale: Scale) -> list[DataCell]:
     width = storage.storage_width(storage_type)
     lo, hi = storage.storage_bounds(storage_type)
     cells: list[DataCell] = []
     for i in range(count):
-        raw = storage.read_int(image, memory_model.file_offset(sa + i * width), storage_type, little_endian)
+        offsets = cell_file_offsets(memory_model, sa + i * width, storage_type)
+        raw = storage.read_int_at(image, offsets, storage_type, little_endian)
         cells.append(DataCell(raw=raw, original=raw, scale=scale, storage_min=lo, storage_max=hi))
     return cells
 
@@ -269,8 +282,10 @@ def _write_cells(image: bytearray, memory_model: MemoryModel, sa: int, cells: li
             # aliased table flushes last would overwrite the other's edit with its own stale,
             # unedited copy of the shared bytes.
             continue
-        storage.write_int(
-            image, memory_model.file_offset(sa + i * width), cell.raw,
+        storage.write_int_at(
+            image,
+            cell_file_offsets(memory_model, sa + i * width, storage_type),
+            cell.raw,
             storage_type, little_endian,
         )
 
@@ -327,14 +342,47 @@ def _switch_byte_count(definition: TableDef) -> int:
         return 1
     return len(definition.states[0][1].split())
 
+
+def definition_data_cell_count(definition: TableDef) -> int:
+    """Return the primary-data cell count used by table materialization."""
+    if definition.type == "Switch":
+        width = storage.storage_width(definition.storage_type or "uint8")
+        return max(1, _switch_byte_count(definition) // width)
+    if definition.type == "BitwiseSwitch":
+        return 1
+    sx = definition.size_x or 1
+    sy = definition.size_y or 1
+    if definition.type == "3D":
+        return sx * sy
+    if definition.type == "2D":
+        return max(sx, sy)
+    return sx
+
+
+def definition_data_offsets(
+    definition: TableDef, memory_model: MemoryModel
+) -> frozenset[int]:
+    """Return the physical image bytes occupied by a table's primary data."""
+    if definition.storage_address is None:
+        return frozenset()
+    width = storage.storage_width(definition.storage_type or "uint8")
+    offsets: set[int] = set()
+    for index in range(definition_data_cell_count(definition)):
+        offsets.update(cell_file_offsets(
+            memory_model,
+            definition.storage_address + index * width,
+            definition.storage_type or "uint8",
+        ))
+    return frozenset(offsets)
+
+
 def _build_switch_table(definition: TableDef, image, memory_model: MemoryModel,
                         endian_default: str) -> SwitchTable:
     if definition.storage_address is None:
         raise TableError(f"switch table {definition.name!r} has no storage_address")
     storage_type = definition.storage_type or "uint8"
     little = _little_endian(definition.endian, endian_default)
-    width = storage.storage_width(storage_type)
-    count = max(1, _switch_byte_count(definition) // width)
+    count = definition_data_cell_count(definition)
     scale = _scale_from(definition.scale)
     cells = _read_cells(
         image, memory_model, definition.storage_address, count, storage_type, little, scale
@@ -369,17 +417,14 @@ def build_table(definition: TableDef, image, memory_model: MemoryModel,
     storage_type = definition.storage_type or "uint8"
     little = _little_endian(definition.endian, endian_default)
     scale = _scale_from(definition.scale)
-    sx = definition.size_x or 1
-    sy = definition.size_y or 1
-    if definition.type == "3D":
-        count = sx * sy
-    elif definition.type == "2D":
-        count = max(sx, sy)
-    else:  # 1D
-        count = sx
-
     physical_cells = _read_cells(
-        image, memory_model, definition.storage_address, count, storage_type, little, scale
+        image,
+        memory_model,
+        definition.storage_address,
+        definition_data_cell_count(definition),
+        storage_type,
+        little,
+        scale,
     )
     cells = _logical_data_cells(definition, physical_cells)
     x_axis = _build_axis(definition.x_axis, "X", definition, image, memory_model, endian_default)
@@ -431,7 +476,12 @@ def _resync_cells(image, memory_model: MemoryModel, sa: int, cells: list[DataCel
                   storage_type: str, little_endian: bool) -> None:
     width = storage.storage_width(storage_type)
     for i, cell in enumerate(cells):
-        value = storage.read_int(image, memory_model.file_offset(sa + i * width), storage_type, little_endian)
+        value = storage.read_int_at(
+            image,
+            cell_file_offsets(memory_model, sa + i * width, storage_type),
+            storage_type,
+            little_endian,
+        )
         if value != cell.raw:
             cell.raw = value
             cell.original = value

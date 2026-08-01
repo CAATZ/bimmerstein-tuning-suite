@@ -1,11 +1,11 @@
-# BimmerStein Tuning Suite 0.1.0 Beta 11
+# BimmerStein Tuning Suite 0.1.0 Beta 12
 
 **ECU Calibration and Data Logging**
 
-Released 2026-07-22
+Released 2026-08-01
 
-Beta 11 adds native, definition-aware MAF scaling and a managed transfer-function catalog. It
-remains beta software intended for testing and feedback.
+Beta 12 hardens definition inheritance, table scaling, and ROM reload behavior across supported
+definition framings. It remains beta software intended for testing and feedback.
 
 ## Windows packages
 
@@ -14,30 +14,35 @@ remains beta software intended for testing and feedback.
   filename suffix identifies the build backend.
 - Both builds use the same source, version, legal notices, dependency-license inventory, bundled
   resources, and external-plugin layout.
-- Exact Python, backend, and dependency versions are recorded in separate build-environment files,
-  with every release artifact covered by `SHA256SUMS.txt`.
+- Exact Python, backend, and dependency versions are recorded in separate build-environment files.
+  Portable ZIPs, installers, source ZIP, and unpacked launchers are covered by `SHA256SUMS.txt`.
 
 ## Included changes
 
-- **MAF Scale** opens directly from recognized MAF tables. Any other editable numeric 256-cell
-  table can be used after an explicit manual-destination confirmation.
-- Source data can come from the opening table or the embedded MAF catalog. Source, Result, and
-  Changes tabs use the destination table's actual shape and voltage axes.
-- The **MAF Transfer Functions** manager can edit names, default inside diameters, and complete
-  256-point curves, or add and delete user records. RomRaider table copy/paste and local undo/redo
-  use the same shortcuts as Map Studio.
-- Inches are the default diameter unit. Catalog defaults fill both source and target diameters,
-  and the arrow controls change them in 0.25-inch steps.
-- MS41, MS43, and custom electrical models are available. Negative output is floored to zero by
-  default, while advanced users can disable that policy explicitly.
-- Preview and Apply use the active ECU definition's scaling, storage range, shape, and quantization.
-  Apply is atomic and undoable; stale previews are blocked.
-- The scaler checks a definition-backed 1024/2048 MAF-mode switch when available, but never changes
-  it automatically. Missing mode information is reported rather than guessed.
-- Table fitting now preserves the deterministic 100% layout when it fits and hides the temporary
-  sizing pass to avoid visible expansion flicker.
+- Corrected inherited RomRaider scaling fields when a derived definition supplies only a partial
+  `<scaling>` override. This fixes the inflated MS41.2/ID12 MAF values that prompted the audit.
+- Added fail-closed definition validation for unresolved or cyclic inheritance, unsupported storage
+  declarations, invalid dimensions, and table data that would fall outside the matched ROM.
+- Multi-byte table values are now read and written through each mapped byte address, including the
+  non-contiguous boundary produced by MS41 full-read address translation.
+- Paired Partial BIN and Full BIN sections filter duplicate tables by physical data footprint while
+  retaining genuinely unique full-image tables.
+- Map Studio snapshots include definition-owned scaling metadata, preventing an old conversion from
+  being reused after the matched definition changes.
+- **Reload ROM from Disk** and **F5** now reopen the BIN and reparse the configured definition files
+  in their current priority order.
+- Compatible open tables, expanded tree categories, 3D views, Map Studio, MAF Scaling, and comparison
+  references are preserved across reload. If the new priority definition lacks an open table, the
+  suite asks whether to cancel unchanged or close only the unavailable views and continue.
+- Force-load choices now come from the same freshly validated definition library used by reload.
 
 ## Existing capabilities
+
+- Native, definition-aware MAF scaling supports recognized tables and explicit 256-cell manual
+  destinations, current-table or catalog sources, MS41/MS43/custom electrical models, and atomic
+  application through the destination definition's real scaling and storage limits.
+- The **MAF Transfer Functions** manager provides editable 256-point records, default tube diameters,
+  RomRaider-compatible copy/paste, and local undo/redo.
 
 - Full files can expose separate **Partial BIN** and **Full BIN** definition sections when paired
   RomRaider definitions prove one consistent in-bounds mapping.

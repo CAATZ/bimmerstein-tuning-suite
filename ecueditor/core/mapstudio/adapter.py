@@ -69,9 +69,16 @@ def _curve_axis(table: Table, sx: int, sy: int) -> Table | None:
 
 def fingerprint_table(table: Table) -> tuple[object, ...]:
     return (
+        table.definition,
         tuple(int(cell.raw) for cell in table.cells),
-        None if table.x_axis is None else tuple(cell.raw for cell in table.x_axis.cells),
-        None if table.y_axis is None else tuple(cell.raw for cell in table.y_axis.cells),
+        None if table.x_axis is None else (
+            table.x_axis.definition,
+            tuple(cell.raw for cell in table.x_axis.cells),
+        ),
+        None if table.y_axis is None else (
+            table.y_axis.definition,
+            tuple(cell.raw for cell in table.y_axis.cells),
+        ),
     )
 
 

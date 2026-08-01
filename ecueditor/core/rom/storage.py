@@ -46,6 +46,32 @@ def read_int(data, offset: int, storage_type: str, little_endian: bool) -> int:
         v -= (1 << (w * 8))
     return v
 
+
+def _validate_offsets(data, offsets: tuple[int, ...], storage_type: str) -> int:
+    width = storage_width(storage_type)
+    if len(offsets) != width:
+        raise TableError(f"{storage_type} requires {width} byte offsets")
+    if len(set(offsets)) != width:
+        raise TableError("mapped byte offsets must be distinct")
+    for offset in offsets:
+        _check_range(data, offset, 1)
+    return width
+
+
+def read_int_at(
+    data,
+    offsets: tuple[int, ...],
+    storage_type: str,
+    little_endian: bool,
+) -> int:
+    """Read one logical value whose bytes may not be physically contiguous."""
+    width = _validate_offsets(data, offsets, storage_type)
+    if offsets == tuple(range(offsets[0], offsets[0] + width)):
+        return read_int(data, offsets[0], storage_type, little_endian)
+    chunk = bytes(read_int(data, offset, "uint8", False) for offset in offsets)
+    return read_int(chunk, 0, storage_type, little_endian)
+
+
 def write_int(data: bytearray, offset: int, value: int, storage_type: str, little_endian: bool) -> None:
     w = storage_width(storage_type)
     _require_integer_storage(storage_type)
@@ -55,3 +81,21 @@ def write_int(data: bytearray, offset: int, value: int, storage_type: str, littl
         raise TableError(f"value {value} out of range for {storage_type}")
     data[offset:offset + w] = int(value).to_bytes(w, "little" if little_endian else "big",
                                                    signed=is_signed(storage_type))
+
+
+def write_int_at(
+    data: bytearray,
+    offsets: tuple[int, ...],
+    value: int,
+    storage_type: str,
+    little_endian: bool,
+) -> None:
+    """Write one logical value whose bytes may not be physically contiguous."""
+    width = _validate_offsets(data, offsets, storage_type)
+    if offsets == tuple(range(offsets[0], offsets[0] + width)):
+        write_int(data, offsets[0], value, storage_type, little_endian)
+        return
+    encoded = bytearray(width)
+    write_int(encoded, 0, value, storage_type, little_endian)
+    for offset, byte in zip(offsets, encoded):
+        write_int(data, offset, byte, "uint8", False)

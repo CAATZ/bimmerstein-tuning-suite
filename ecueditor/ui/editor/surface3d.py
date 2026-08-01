@@ -439,6 +439,16 @@ class Surface3DView(QWidget):
         self.flip_y_button.toggled.connect(self._set_flip_y)
         self._rebuild(reset_camera=True)
 
+    def rebind_table(self, table) -> None:
+        """Adopt a replacement table and refresh definition-owned header metadata."""
+        self._table = table
+        old_header = self.header
+        self.header = FrameHeader(table.definition)
+        layout = self.layout()
+        assert layout is not None
+        layout.replaceWidget(old_header, self.header)
+        old_header.deleteLater()
+
     def _style_axes(self) -> None:
         from matplotlib.colors import to_rgba
         from ecueditor.ui.design.theme_manager import current_theme

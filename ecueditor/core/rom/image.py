@@ -10,7 +10,13 @@ from ecueditor.core.memory.base import MemoryModel
 from ecueditor.core.memory import model_for_match, probe_offset
 from ecueditor.core.rom.cell import DataCell
 from ecueditor.core.rom import storage
-from ecueditor.core.rom.table import Table, build_table, iter_storage_cells
+from ecueditor.core.rom.table import (
+    Table,
+    build_table,
+    cell_file_offsets,
+    definition_data_offsets,
+    iter_storage_cells,
+)
 from ecueditor.core.errors import (
     ChecksumError,
     DefinitionError,
@@ -73,10 +79,9 @@ def _atomic_write_bytes(target: Path, payload: bytes) -> None:
 class _CellBinding:
     cell: DataCell
     owner: Table
-    file_offset: int
+    file_offsets: tuple[int, ...]
     storage_type: str
     little_endian: bool
-    width: int
 
 class RomImage:
     def __init__(self, data: bytearray, definition: RomDefinition,
@@ -246,13 +251,31 @@ class RomImage:
         return out
 
     def section_definitions(self, section: str) -> dict[str, TableDef]:
-        for item in self.sections:
-            if item.key == section:
+        for index, item in enumerate(self.sections):
+            if item.key != section:
+                continue
+            if index == 0:
                 return {
                     name: definition
                     for name, definition in item.definition.tables.items()
                     if definition.storage_address is not None
                 }
+            preferred_footprints = {
+                footprint
+                for preferred in self.sections[:index]
+                for definition in preferred.definition.tables.values()
+                if (footprint := definition_data_offsets(
+                    definition, preferred.memory_model
+                ))
+            }
+            return {
+                name: definition
+                for name, definition in item.definition.tables.items()
+                if definition.storage_address is not None
+                and definition_data_offsets(
+                    definition, item.memory_model
+                ) not in preferred_footprints
+            }
         raise KeyError(section)
 
     def _ensure_tables(self) -> None:
@@ -308,13 +331,14 @@ class RomImage:
             for cell, storage_address, storage_type, little in iter_storage_cells(
                 owner, endian_default
             ):
-                file_offset = memory_model.file_offset(storage_address)
-                width = storage.storage_width(storage_type)
+                file_offsets = cell_file_offsets(
+                    memory_model, storage_address, storage_type
+                )
                 binding = _CellBinding(
-                    cell, owner, file_offset, storage_type, little, width
+                    cell, owner, file_offsets, storage_type, little
                 )
                 self._cell_bindings[id(cell)] = binding
-                for byte_offset in range(file_offset, file_offset + width):
+                for byte_offset in file_offsets:
                     self._byte_bindings.setdefault(byte_offset, []).append(binding)
                 cell.bind_change_callback(self._on_live_cell_changed)
     def _on_live_cell_changed(self, cell: DataCell) -> None:
@@ -322,18 +346,18 @@ class RomImage:
         source = self._cell_bindings.get(id(cell))
         if source is None:
             return
-        storage.write_int(
-            self.data, source.file_offset, cell.raw,
+        storage.write_int_at(
+            self.data, source.file_offsets, cell.raw,
             source.storage_type, source.little_endian,
         )
 
         peers: dict[int, _CellBinding] = {}
-        for byte_offset in range(source.file_offset, source.file_offset + source.width):
+        for byte_offset in source.file_offsets:
             for binding in self._byte_bindings.get(byte_offset, ()):
                 peers[id(binding.cell)] = binding
         for binding in peers.values():
-            value = storage.read_int(
-                self.data, binding.file_offset,
+            value = storage.read_int_at(
+                self.data, binding.file_offsets,
                 binding.storage_type, binding.little_endian,
             )
             if binding.cell.raw != value:
@@ -348,7 +372,7 @@ class RomImage:
         byte_offsets: set[int] = set()
         for binding in self._cell_bindings.values():
             if binding.owner is table:
-                byte_offsets.update(range(binding.file_offset, binding.file_offset + binding.width))
+                byte_offsets.update(binding.file_offsets)
         owners = {
             binding.owner
             for byte_offset in byte_offsets

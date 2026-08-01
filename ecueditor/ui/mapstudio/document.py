@@ -2219,6 +2219,10 @@ class MapStudioDocument(QWidget):
         edits or a generated Result are preserved verbatim and merely become stale when their
         opening-table fingerprint no longer matches, so disk reload never destroys Studio work.
         """
+        sx, sy = self.table.shape()
+        self.dimension_chip.setText(
+            f"{sx} × {sy} MAP" if sy > 1 else f"{sx} POINT CURVE"
+        )
         if self.has_local_changes():
             self.refresh_stale_state()
             return

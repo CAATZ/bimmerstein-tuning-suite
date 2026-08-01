@@ -2,14 +2,14 @@
 
 **ECU Calibration and Data Logging**
 
-Version 0.1.0 Beta 11
+Version 0.1.0 Beta 12
 Windows x64
 
 BimmerStein Tuning Suite is a desktop calibration editor and live-data logger. The current beta
 focuses on BMW MS41 while retaining an extensible definition and plugin architecture for other
 platforms.
 
-This manual describes the Beta 11 release. Screenshots use synthetic demonstration data and do not
+This manual describes the Beta 12 release. Screenshots use synthetic demonstration data and do not
 contain a production ROM or proprietary definition.
 
 <!-- pagebreak -->
@@ -35,12 +35,12 @@ working as designed.
 
 ### Beta scope
 
-Beta 11 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
+Beta 12 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
 ECU versions, interfaces, Windows systems, and display-scaling combinations still need validation.
 Check multi-byte logger channels carefully because a channel definition may need explicit byte
 order information.
 
-Not implemented in Beta 11: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
+Not implemented in Beta 12: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
 transports.
 
 <!-- pagebreak -->
@@ -49,12 +49,12 @@ transports.
 
 ### Windows installer
 
-1. Download either Beta 11 setup executable from the project release page. The `Nuitka` filename
+1. Download either Beta 12 setup executable from the project release page. The `Nuitka` filename
    suffix identifies the compiled build; both packages contain the same application and resources.
 2. Run the installer and choose the destination folder.
 3. Start **BimmerStein Tuning Suite** from the Start menu or desktop shortcut.
 
-The Beta 11 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
+The Beta 12 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
 that the filename and SHA-256 checksum match the release before continuing.
 
 ### Portable package
@@ -85,7 +85,7 @@ descriptions map to calibration bytes.
 2. Select **Add** and choose one or more compatible definition XML files.
 3. Drag files into priority order. The highest compatible definition is evaluated first.
 4. Confirm that each entry parses successfully, then select **Apply** or **OK**.
-5. Close and reopen a ROM if it was already open. Definition changes apply to newly opened ROMs.
+5. Select the ROM and use **Reload ROM from Disk** (or **F5**) to apply the new definition priority.
 
 The application remembers configured paths. If a file is moved or renamed, update its entry in the
 Definition Manager.
@@ -395,13 +395,14 @@ framings. A non-MS41 BIN is saved without automatic checksum correction unless i
 installed plugin explicitly selects a compatible checksum manager. Verify those files with a
 family-specific external tool before flashing them elsewhere.
 
-**Reload ROM from Disk** or **F5** rereads the selected ROM's current source file. Unsaved ROM
-edits require confirmation because reload discards them and clears table undo history. Open tables
-and 3D views remain connected to the reloaded ROM. A clean Map Studio or MAF Scaling workspace
-adopts the new source; a workspace with local work preserves that work, marks it stale when the
-opening table changed, and disables Apply until its source is reloaded. Combined full-BIN views
-validate reload through the native Full BIN identity and then resynchronize both sections. A file
-with a different size, ROM identity, or memory framing is rejected and must be opened separately.
+**Reload ROM from Disk** or **F5** reparses the configured definition files in their current
+priority order, then reopens the selected ROM's source file. Unsaved ROM edits require confirmation
+because reload discards them and clears table undo history. Compatible open tables, expanded tree
+categories, 3D views, Map Studio, and MAF Scaling remain connected to the replacement ROM. If the
+new priority definition does not contain an open table, the suite asks whether to cancel unchanged
+or reload and close only the unavailable views. Local Map Studio or MAF work is protected from
+silent loss. A file with a different size, ROM identity, or memory framing is rejected and must be
+opened separately.
 
 <!-- pagebreak -->
 
@@ -549,7 +550,7 @@ Shortcuts for table editing apply when the active grid or one of its child contr
 - Stop editing and compare with the untouched backup.
 - Verify storage address, storage type, byte order, scaling, and units in the inspector.
 - Confirm that the correct inherited definition resolved.
-- Reopen the file after correcting the definition.
+- Reload the file after correcting the definition so the XML and priority are reparsed.
 
 ### A table does not fit or text is cropped
 
@@ -595,7 +596,7 @@ files.
 
 - Project: [github.com/CAATZ/bimmerstein-tuning-suite](https://github.com/CAATZ/bimmerstein-tuning-suite)
 - Issues: [Report a bug or request a feature](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
-- Release notes: [Beta 11 release notes](../RELEASE_NOTES.md)
+- Release notes: [Beta 12 release notes](../RELEASE_NOTES.md)
 - Licensing: [GNU GPL and third-party notices](../THIRD_PARTY_NOTICES.md)
 
 Useful bug reports include the ECU or ROM version, Windows version, display-scaling percentage,

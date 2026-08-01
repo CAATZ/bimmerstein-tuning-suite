@@ -13,6 +13,7 @@ dataclasses from `ecueditor.core.defs.model` once the merge is complete, instead
 of returning plain dicts.
 """
 from __future__ import annotations
+from dataclasses import replace
 import logging
 from xml.etree import ElementTree as ET
 
@@ -25,6 +26,12 @@ log = logging.getLogger(__name__)
 _TABLE_TYPES = {"1D", "2D", "3D", "Switch", "BitwiseSwitch"}
 
 
+def _base_key(value: str | None) -> str | None:
+    if not value or value.casefold() == "none":
+        return None
+    return value.casefold()
+
+
 def _role(type_attr: str | None) -> str | None:
     t = (type_attr or "").lower()
     if "x axis" in t:
@@ -34,22 +41,35 @@ def _role(type_attr: str | None) -> str | None:
     return None
 
 
-def _scale_of(node: ET.Element) -> ScaleDef | None:
+def _scale_of(
+    node: ET.Element, inherited: ScaleDef | None = None
+) -> ScaleDef | None:
     sc = node.find("scaling")
     if sc is None:
         return None
 
-    def f(name: str, default: float) -> float:
-        v = sc.get(name)
-        return float(v) if v not in (None, "") else default
+    base = inherited or ScaleDef("", "x", "", "0.00", 1.0, 2.0)
+
+    def text(name: str, previous: str) -> str:
+        value = sc.get(name)
+        return previous if value is None else value
+
+    def number(name: str, previous: float) -> float:
+        value = sc.get(name)
+        return previous if value is None else float(value)
+
+    coarse = sc.get("coarseincrement")
+    if coarse is None:
+        coarse = sc.get("increment")
 
     return ScaleDef(
-        units=sc.get("units") or "",
-        expression=sc.get("expression") or "x",
-        to_byte=sc.get("to_byte") or "",
-        format=sc.get("format") or "0.00",
-        fine_increment=f("fineincrement", 1.0),
-        coarse_increment=f("coarseincrement", 2.0),
+        units=text("units", base.units),
+        expression=text("expression", base.expression),
+        # RomRaider resets this one field whenever a scaling node omits it.
+        to_byte=sc.get("to_byte", ""),
+        format=text("format", base.format),
+        fine_increment=number("fineincrement", base.fine_increment),
+        coarse_increment=base.coarse_increment if coarse is None else float(coarse),
     )
 
 
@@ -70,12 +90,17 @@ def _description_of(node: ET.Element) -> str | None:
 def _ancestor_chain(by_xid: dict[str, list[ET.Element]], rom_el: ET.Element) -> list[ET.Element]:
     """Walk base from a specific rom ELEMENT, picking the most-tables variant at each
     ancestor (no recursion into pick_rom). Returns [root ... rom_el]."""
-    ch, cur, seen = [rom_el], rom_el.get("base"), set()
-    while cur and cur in by_xid and cur not in seen:
+    leaf = (rom_el.findtext("romid/xmlid") or "").casefold()
+    ch, cur, seen = [rom_el], _base_key(rom_el.get("base")), {leaf}
+    while cur:
+        if cur in seen:
+            raise DefinitionError(f"inheritance cycle at {cur!r}")
+        if cur not in by_xid:
+            raise DefinitionError(f"missing base ROM {cur!r}")
         seen.add(cur)
         el = max(by_xid[cur], key=lambda r: len(r.findall("table")))
         ch.append(el)
-        cur = el.get("base")
+        cur = _base_key(el.get("base"))
     return ch[::-1]
 
 
@@ -88,10 +113,10 @@ def _resolved_addr_count(by_xid: dict[str, list[ET.Element]], rom_el: ET.Element
             if not nm:
                 continue
             if t.get("omit") == "true":
-                names.pop(nm, None)
+                names.pop(nm.casefold(), None)
                 continue
             if t.get("storageaddress"):
-                names[nm] = 1
+                names[nm.casefold()] = 1
     return len(names)
 
 
@@ -99,7 +124,7 @@ def pick_rom(by_xid: dict[str, list[ET.Element]], xid: str) -> ET.Element | None
     """Choose the rom element whose full inheritance chain resolves the MOST addressed
     tables. This correctly handles a CAL-ID published under two romid framings with
     different bases."""
-    lst = by_xid.get(xid)
+    lst = by_xid.get(xid.casefold())
     if not lst:
         return None
     if len(lst) == 1:
@@ -110,13 +135,17 @@ def pick_rom(by_xid: dict[str, list[ET.Element]], xid: str) -> ET.Element | None
 def chain_for(by_xid: dict[str, list[ET.Element]], xid: str) -> list[str]:
     """inheritance chain, ROOT first ... derived last (RomRaider apply order)."""
     ch: list[str] = []
-    cur: str | None = xid
+    cur: str | None = xid.casefold()
     seen: set[str] = set()
-    while cur and cur in by_xid and cur not in seen:
+    while cur:
+        if cur in seen:
+            raise DefinitionError(f"inheritance cycle at {cur!r}")
+        if cur not in by_xid:
+            raise DefinitionError(f"missing base ROM {cur!r}")
         ch.append(cur)
         seen.add(cur)
         r = pick_rom(by_xid, cur)
-        cur = r.get("base") if r is not None else None
+        cur = _base_key(r.get("base") if r is not None else None)
     return ch[::-1]
 
 
@@ -129,7 +158,7 @@ def _merge_axis(a: dict, ax: ET.Element) -> None:
         v = ax.get(k)
         if v is not None:
             a[k] = v
-    sc = _scale_of(ax)
+    sc = _scale_of(ax, a.get("scale"))
     if sc is not None:
         a["scale"] = sc
     data = ax.findall("data")
@@ -181,10 +210,12 @@ def _resolve_table_layers(layers: list[ET.Element]) -> dict[str, dict]:
             nm = tbl.get("name")
             if not nm:
                 continue
+            key = nm.casefold()
             if tbl.get("omit") == "true":
-                eff.pop(nm, None)
+                eff.pop(key, None)
                 continue
-            e = eff.setdefault(nm, {"name": nm, "axes": {}, "states": [], "bits": []})
+            e = eff.setdefault(key, {"name": nm, "axes": {}, "states": [], "bits": []})
+            e["name"] = nm
             for k in ("storageaddress", "sizex", "sizey", "storagetype", "endian", "type",
                       "category", "userlevel", "locked", "logparam",
                       "swapxy", "flipx", "flipy"):
@@ -194,18 +225,25 @@ def _resolve_table_layers(layers: list[ET.Element]) -> dict[str, dict]:
             description = _description_of(tbl)
             if description is not None:
                 e["description"] = description
-            sc = _scale_of(tbl)
+            sc = _scale_of(tbl, e.get("scale"))
             if sc is not None:
                 e["scale"] = sc
-            # Switch states (re-declared per layer that carries them; last layer with
-            # <state> children wins wholesale, matching how a derived override that
-            # repeats states would replace rather than append).
-            states = tbl.findall("state")
-            if states:
-                e["states"] = [(s.get("name"), s.get("data")) for s in states]
-            bits = tbl.findall("bit")
-            if bits:
-                e["bits"] = [(b.get("name"), _dec(b.get("position"))) for b in bits]
+            # RomRaider replaces a same-name state in place and appends new states.
+            for state in tbl.findall("state"):
+                item = (state.get("name", ""), state.get("data", "0"))
+                index = next((
+                    i for i, existing in enumerate(e["states"])
+                    if existing[0].casefold() == item[0].casefold()
+                ), None)
+                if index is None:
+                    e["states"].append(item)
+                else:
+                    e["states"][index] = item
+            # Bitwise presets append in RomRaider; duplicate names are allowed.
+            e["bits"].extend(
+                (bit.get("name", ""), _dec(bit.get("position")))
+                for bit in tbl.findall("bit")
+            )
             # child <table> nodes are axes, keyed by ROLE (X/Y) -- never by name.
             for ax in tbl.findall("table"):
                 role = _role(ax.get("type"))
@@ -217,7 +255,7 @@ def _resolve_table_layers(layers: list[ET.Element]) -> dict[str, dict]:
                 key = "2D" if e.get("type") == "2D" else role
                 a = e["axes"].setdefault(key, {})
                 _merge_axis(a, ax)
-    return eff
+    return {e["name"]: e for e in eff.values()}
 
 
 def resolve_tables(by_xid: dict[str, list[ET.Element]], xid: str) -> tuple[dict[str, dict], list[str]]:
@@ -248,10 +286,19 @@ def _build_table(e: dict) -> TableDef:
         axis = _build_axis(
             curve, curve_role, _dec(e.get("sizex")), _dec(e.get("sizey")), nm
         )
+        curve_size = _dec(e.get("sizey"))
+        if curve_size is None:
+            curve_size = _dec(e.get("sizex"))
+        if curve_size is not None:
+            axis = replace(axis, size=curve_size)
         x_axis, y_axis = (axis, None) if curve_role == "X" else (None, axis)
     else:
         x_axis = _build_axis(axes["X"], "X", _dec(e.get("sizex")), _dec(e.get("sizey")), nm) if "X" in axes else None
         y_axis = _build_axis(axes["Y"], "Y", _dec(e.get("sizex")), _dec(e.get("sizey")), nm) if "Y" in axes else None
+        if x_axis is not None and (size_x := _dec(e.get("sizex"))) is not None:
+            x_axis = replace(x_axis, size=size_x)
+        if y_axis is not None and (size_y := _dec(e.get("sizey"))) is not None:
+            y_axis = replace(y_axis, size=size_y)
 
     userlevel = e.get("userlevel")
     locked = e.get("locked")

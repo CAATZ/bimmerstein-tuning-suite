@@ -736,8 +736,12 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
+        reload_library = self._services.library
+        if self._services.definition_paths:
+            from ecueditor.core.defs.library import DefinitionLibrary
+            reload_library = DefinitionLibrary(self._services.definition_paths)
         try:
-            rom.reload_from_disk()
+            replacement = self._open_rom_path(path, library=reload_library)
         except Exception as exc:
             QMessageBox.critical(
                 self,
@@ -746,18 +750,251 @@ class MainWindow(QMainWindow):
                 "The open ROM and any unsaved changes were left untouched.",
             )
             return
+        if replacement is None:
+            return
+
+        rom_documents = [
+            document
+            for document in self.documents.documents()
+            if getattr(document, "rom", None) is rom
+        ]
+        from ecueditor.ui.editor.table_frame import TableDocument
+        from ecueditor.ui.editor.surface3d import Surface3DView
+        from ecueditor.ui.maf_scaling.document import MafScalingDocument
+        from ecueditor.ui.mapstudio.document import MapStudioDocument
+
+        active_document = self.documents.active_document()
+        target_was_selected = self._selected_rom is rom
+        open_tables: list[tuple[str, str, bool]] = []
+        utility_documents: list[tuple[Any, str, str, str]] = []
+        other_documents: list[QWidget] = []
+        try:
+            for document in rom_documents:
+                table = getattr(document, "table", None)
+                if table is None:
+                    other_documents.append(document)
+                    continue
+                section, name = rom.table_key(table)
+                if isinstance(document, TableDocument):
+                    open_tables.append(
+                        (section, name, document is active_document)
+                    )
+                elif isinstance(document, MapStudioDocument):
+                    utility_documents.append(
+                        (document, section, name, "mapstudio")
+                    )
+                elif isinstance(document, MafScalingDocument):
+                    utility_documents.append(
+                        (document, section, name, "maf_scaling")
+                    )
+                elif isinstance(document, Surface3DView):
+                    utility_documents.append((document, section, name, "3d"))
+                else:
+                    other_documents.append(document)
+        except (KeyError, ValueError) as exc:
+            QMessageBox.critical(
+                self,
+                "Reload failed",
+                f"Could not identify an open table while reloading {path}:\n{exc}\n\n"
+                "The open ROM and any unsaved changes were left untouched.",
+            )
+            return
+        if any(
+            not self.documents.can_close_document(document)
+            for document in other_documents
+        ):
+            return
+
+        replacement_keys = {
+            (section, name)
+            for section, name, _was_active in open_tables
+        }
+        replacement_keys.update(
+            (section, name)
+            for _document, section, name, _qualifier in utility_documents
+        )
+        replacement_tables: dict[tuple[str, str], Any] = {}
+        unavailable_keys: set[tuple[str, str]] = set()
+        try:
+            # Materialize every lazy definition/table path used by the rebuilt tree before
+            # closing a single document. A bad replacement must leave the current session whole.
+            replacement.checksum_report()
+            for section in replacement.sections:
+                replacement.section_definitions(section.key)
+            _ = replacement.tables
+            for key in replacement_keys:
+                try:
+                    replacement_tables[key] = replacement.table(
+                        key[1], section=key[0]
+                    )
+                except KeyError:
+                    unavailable_keys.add(key)
+            from ecueditor.core.maf_scaling import is_manual_maf_candidate
+            from ecueditor.core.mapstudio import snapshot_table
+            from ecueditor.core.rom.table import Table3D
+
+            for document, section, name, _qualifier in utility_documents:
+                table = replacement_tables.get((section, name))
+                if table is None:
+                    continue
+                if isinstance(document, MapStudioDocument):
+                    snapshot = snapshot_table(table)
+                    if snapshot.kind != document.snapshot.kind:
+                        raise ValueError(
+                            f"{name!r} changed between curve and map definitions"
+                        )
+                    snapshot.as_map() if snapshot.kind == "map" else snapshot.as_curve()
+                elif isinstance(document, MafScalingDocument) and \
+                        not is_manual_maf_candidate(table):
+                    raise ValueError(
+                        f"{name!r} is no longer a writable 256-cell MAF table"
+                    )
+                elif isinstance(document, Surface3DView) and \
+                        not isinstance(table, Table3D):
+                    raise ValueError(f"{name!r} is no longer a 3D table")
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Reload failed",
+                f"Could not preserve the open table session while reloading {path}:\n"
+                f"{exc}\n\nThe open ROM and any unsaved changes were left untouched.",
+            )
+            return
+
+        unavailable_utility_documents = [
+            document
+            for document, section, name, _qualifier in utility_documents
+            if (section, name) in unavailable_keys
+        ]
+        unavailable_names = sorted({
+            name
+            for section, name, _was_active in open_tables
+            if (section, name) in unavailable_keys
+        } | {
+            name
+            for _document, section, name, _qualifier in utility_documents
+            if (section, name) in unavailable_keys
+        })
+        unavailable_view_count = sum(
+            (section, name) in unavailable_keys
+            for section, name, _was_active in open_tables
+        ) + len(unavailable_utility_documents)
+        if unavailable_view_count:
+            details = "\n".join(f"  • {name}" for name in unavailable_names)
+            noun = "view" if unavailable_view_count == 1 else "views"
+            answer = QMessageBox.question(
+                self,
+                "Reload with unavailable views?",
+                "The newly selected definition does not contain these open tables:\n\n"
+                f"{details}\n\nReload and close {unavailable_view_count} unavailable {noun}?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            if any(
+                not self.documents.can_close_document(document)
+                for document in unavailable_utility_documents
+            ):
+                return
+
+        compare_references: list[tuple[Any, str, str]] = []
+        for document in self.documents.documents():
+            if document in rom_documents:
+                continue
+            grid = getattr(document, "grid", None)
+            model = grid.model() if grid is not None else None
+            if model is None:
+                continue
+            source = getattr(model, "_compare_source", None)
+            if source is None or isinstance(source, str):
+                continue
+            try:
+                section, name = rom.table_key(source)
+            except KeyError:
+                continue
+            compare_references.append((model, section, name))
 
         self._reloading_rom = True
         try:
-            self._refresh_rom_views(rom, after_reload=True)
+            for document in [
+                *(
+                    document
+                    for document in rom_documents
+                    if isinstance(document, TableDocument)
+                ),
+                *other_documents,
+                *unavailable_utility_documents,
+            ]:
+                self.documents.close_document(document, force=True)
+
+            for frame_key in [
+                frame_key
+                for frame_key in self._open_frames
+                if frame_key[0] == id(rom)
+            ]:
+                del self._open_frames[frame_key]
+            for document, section, name, qualifier in utility_documents:
+                table = replacement_tables.get((section, name))
+                if table is None:
+                    continue
+                document.rom = replacement
+                document.table = table
+                if isinstance(document, Surface3DView):
+                    document.rebind_table(table)
+                self._open_frames[
+                    self._table_frame_key(replacement, table, qualifier)
+                ] = document
+
+            self.rom_tree.replace_rom(rom, replacement)
+
+            active_replacement: QWidget | None = None
+            for section, name, was_active in open_tables:
+                table = replacement_tables.get((section, name))
+                if table is None:
+                    continue
+                self.open_table(replacement, table)
+                reopened_document = self._open_frames.get(
+                    self._table_frame_key(replacement, table)
+                )
+                if was_active:
+                    active_replacement = reopened_document
+            if active_replacement is not None:
+                self.documents.set_active_document(active_replacement)
+
+            for model, section, name in compare_references:
+                try:
+                    model.set_compare_table(
+                        replacement.table(name, section=section)
+                    )
+                except KeyError:
+                    model.compare_off()
+
+            self._refresh_rom_views(replacement, after_reload=True)
+            self._retitle_rom_documents(replacement)
+
+            if active_document in self.documents.documents():
+                self.documents.set_active_document(active_document)
+            elif active_replacement is not None:
+                self.documents.set_active_document(active_replacement)
+            if target_was_selected:
+                self._on_rom_selected(replacement)
         finally:
             self._reloading_rom = False
-        self.rom_tree.clear_dirty(rom)
-        self.rom_tree.refresh_rom_status(rom)
-        self.rom_tree._refresh_rom_label(rom)
-        self._update_status_chips(rom)
+
+        self._services.library = reload_library
+        self._update_status_chips(replacement)
         self._update_window_title()
-        self.statusBar().showMessage(f"Reloaded {label} from disk", 5000)
+        skipped = sum(
+            not status.ok for status in reload_library.document_statuses()
+        )
+        message = f"Reloaded {label} from disk"
+        if skipped:
+            message += f"; {skipped} definition file(s) could not be loaded"
+        if unavailable_view_count:
+            noun = "view" if unavailable_view_count == 1 else "views"
+            message += f"; closed {unavailable_view_count} unavailable {noun}"
+        self.statusBar().showMessage(message, 8000)
 
     def _on_open_action(self) -> None:
         from PySide6.QtWidgets import QFileDialog
@@ -765,21 +1002,26 @@ class MainWindow(QMainWindow):
                                                 "ROM images (*.bin *.hex);;All files (*)")
         self.open_files([__import__("pathlib").Path(f) for f in files])
 
-    def open_files(self, paths) -> None:
+    def _open_rom_path(self, path, *, library=None):
         from ecueditor.core.rom.image import RomImage
         from ecueditor.core.errors import NoMatchingRomError
+
+        library = self._services.library if library is None else library
+        try:
+            return RomImage.open(
+                path,
+                library,
+                settings=self._services.settings,
+            )
+        except NoMatchingRomError:
+            return self._force_load(path, library=library)
+
+    def open_files(self, paths) -> None:
         from PySide6.QtWidgets import QMessageBox
         for p in paths:
             rom = None
             try:
-                try:
-                    rom = RomImage.open(
-                        p,
-                        self._services.library,
-                        settings=self._services.settings,
-                    )
-                except NoMatchingRomError:
-                    rom = self._force_load(p)      # spec §5.1: offer manual definition pick
+                rom = self._open_rom_path(p)
                 if rom is None:
                     continue
                 self.rom_tree.add_rom(rom)
@@ -806,22 +1048,16 @@ class MainWindow(QMainWindow):
                 )
                 continue
 
-    def _candidate_xmlids(self) -> list[str]:
-        from ecueditor.core.defs.parser import parse_definition_file
-        out: list[str] = []
-        for path in self._services.definition_paths:
-            try:
-                doc = parse_definition_file(path)
-            except Exception:
-                continue
-            out += [rid.xmlid for rid in doc.rom_ids if rid.xmlid]
-        return sorted(dict.fromkeys(out))          # de-dupe, stable order
+    def _candidate_xmlids(self, library=None) -> list[str]:
+        library = self._services.library if library is None else library
+        return library.xmlids()
 
-    def _force_load(self, path):
+    def _force_load(self, path, *, library=None):
         from ecueditor.core.rom.image import RomImage
         from ecueditor.ui.dialogs.force_load_dialog import ForceLoadDialog
         from PySide6.QtWidgets import QMessageBox
-        xmlids = self._candidate_xmlids()
+        library = self._services.library if library is None else library
+        xmlids = self._candidate_xmlids(library)
         if not xmlids:
             QMessageBox.warning(self, "No definition found",
                                 f"No ECU definition matches:\n{path}")
@@ -830,7 +1066,7 @@ class MainWindow(QMainWindow):
         if dlg.exec() and dlg.selected_xmlid():
             return RomImage.force_open(
                 path,
-                self._services.library,
+                library,
                 dlg.selected_xmlid(),
                 settings=self._services.settings,
             )
@@ -1036,7 +1272,7 @@ class MainWindow(QMainWindow):
             lambda proposal, target=scaler: self._apply_table_proposal(target, proposal)
         )
         scaler.openTableRequested.connect(
-            lambda table, rom=doc.rom: self.open_table(rom, table)
+            lambda table, target=scaler: self.open_table(target.rom, table)
         )
         label = Path(doc.rom.path).name if doc.rom.path else doc.rom.definition.romid.xmlid
         display_name = self._table_display_name(doc.rom, doc.table)
@@ -1404,8 +1640,10 @@ class MainWindow(QMainWindow):
                 s.definition_paths = dlg.paths()
                 from ecueditor.core.settings import save_settings
                 save_settings(s)
-            self.statusBar().showMessage("Definition library updated (applies to newly "
-                                         "opened ROMs)", 6000)
+            self.statusBar().showMessage(
+                "Definition library updated (applies to newly opened or reloaded ROMs)",
+                6000,
+            )
         dlg.applied.connect(_apply)
         dlg.exec()
 

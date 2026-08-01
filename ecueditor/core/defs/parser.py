@@ -40,9 +40,60 @@ def _load_root(path: str | Path) -> ET.Element:
     raw = re.sub(r"<!DOCTYPE.*?\]>", "", raw, flags=re.DOTALL)
     raw = re.sub(r"&(?!(amp|lt|gt|quot|apos);)", "&amp;", raw)
     try:
-        return ET.fromstring(raw)
+        root = ET.fromstring(raw)
     except ET.ParseError as exc:
         raise DefinitionError(f"cannot parse {path}: {exc}") from exc
+    for node in root.iter():
+        if isinstance(node.tag, str):
+            node.tag = node.tag.casefold()
+    _validate_supported_dialect(root)
+    return root
+
+
+def _validate_supported_dialect(root: ET.Element) -> None:
+    supported_scale_attributes = {
+        "base",
+        "category",
+        "coarseincrement",
+        "expression",
+        "fineincrement",
+        "format",
+        "increment",
+        "name",
+        "to_byte",
+        "units",
+    }
+    if next(root.iter("scalingbase"), None) is not None:
+        raise DefinitionError("unsupported RomRaider <scalingbase> inheritance")
+    for table in root.iter("table"):
+        table_name = table.get("name") or "<unnamed>"
+        base = table.get("base")
+        if base is not None and base.casefold() != "none":
+            raise DefinitionError(
+                f"unsupported table-base inheritance on {table_name!r}"
+            )
+        scales = table.findall("scaling")
+        if len(scales) > 1:
+            raise DefinitionError(
+                f"unsupported multiple scaling categories on {table_name!r}"
+            )
+        if scales:
+            scale = scales[0]
+            unsupported = sorted(set(scale.attrib) - supported_scale_attributes)
+            if unsupported:
+                raise DefinitionError(
+                    f"unsupported scaling attributes {unsupported!r} on {table_name!r}"
+                )
+            scale_base = scale.get("base")
+            category = scale.get("category")
+            if scale_base is not None and scale_base.casefold() != "none":
+                raise DefinitionError(
+                    f"unsupported scaling-base inheritance on {table_name!r}"
+                )
+            if category is not None and category.casefold() != "default":
+                raise DefinitionError(
+                    f"unsupported scaling category {category!r} on {table_name!r}"
+                )
 
 
 def _romid_of_node(rom: ET.Element) -> RomId:
@@ -98,22 +149,23 @@ class DefinitionDocument:
             rid = rom.find("romid")
             xid = rid.findtext("xmlid") if rid is not None else None
             if xid:
-                by_xid.setdefault(xid, []).append(rom)
+                by_xid.setdefault(xid.casefold(), []).append(rom)
         return by_xid
 
     def resolve(self, xmlid: str) -> "RomDefinition":
         from ecueditor.core.defs.inheritance import resolve_rom
         by_xid = self._nodes_by_xmlid()
-        if xmlid not in by_xid:
+        key = xmlid.casefold()
+        if key not in by_xid:
             raise DefinitionError(f"no <rom> with xmlid {xmlid!r}")
-        return resolve_rom(by_xid, xmlid)
+        return resolve_rom(by_xid, key)
 
     def resolve_match(self, romid: RomId) -> "RomDefinition":
         """Resolve the exact matched node, including duplicate xmlid framing variants."""
         from ecueditor.core.defs.inheritance import resolve_rom_element
 
         by_xid = self._nodes_by_xmlid()
-        for rom in by_xid.get(romid.xmlid, ()):
+        for rom in by_xid.get(romid.xmlid.casefold(), ()):
             if _romid_of_node(rom) == romid:
                 return resolve_rom_element(by_xid, rom)
         raise DefinitionError(f"matched definition {romid.xmlid!r} is no longer present")

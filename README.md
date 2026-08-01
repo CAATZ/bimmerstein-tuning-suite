@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b11"><strong>Download Beta 11</strong></a>
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b12"><strong>Download Beta 12</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf">User Manual</a>
   &nbsp;&middot;&nbsp;
@@ -39,9 +39,9 @@ calibration workflows, but it is not a Git fork of RomRaider.
 
 ## Beta release
 
-The current public beta is **0.1.0 Beta 11** (`0.1.0b11`):
+The current public beta is **0.1.0 Beta 12** (`0.1.0b12`):
 
-[Download BimmerStein Tuning Suite 0.1.0 Beta 11](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b11)
+[Download BimmerStein Tuning Suite 0.1.0 Beta 12](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b12)
 
 The release provides:
 
@@ -68,6 +68,8 @@ may display an unknown-publisher warning.
 - Scale the current MAF table or a managed transfer function directly into a definition-backed
   256-cell table, with MS41, MS43, or custom electrical inputs, editable catalog defaults, and an
   explicit override for renamed MAF tables.
+- Reload a BIN using the current definition-file priority while preserving compatible open tables,
+  expanded categories, 3D views, Map Studio, and MAF Scaling workspaces.
 - Inspect parameter descriptions, storage addresses, scaling, ranges, and related metadata.
 - Use deterministic content-sized table windows with compact or normal table density.
 - Poll and record DS2 live data through supported serial transports.

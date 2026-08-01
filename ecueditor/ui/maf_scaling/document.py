@@ -588,6 +588,13 @@ class MafScalingDocument(QWidget):
             )
 
     def handle_rom_reloaded(self) -> None:
+        self._mode_table = self.rom.tables.get("MAF Mode - 2048 kg/hr")
+        self.open_mode_button.setVisible(self._mode_table is not None)
+        sx, sy = self.table.shape()
+        units = self.table.cells[0].scale.units or "scaled units"
+        self.destination_label.setText(
+            f"{self.table.name} · {sx} × {sy} · {units}"
+        )
         if self.preview is None:
             self._fingerprint = fingerprint_table(self.table)
             self._mode_fingerprint = self._current_mode_fingerprint()

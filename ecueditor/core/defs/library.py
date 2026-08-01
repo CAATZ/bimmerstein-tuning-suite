@@ -5,13 +5,21 @@ import logging
 from pathlib import Path
 from typing import Sequence
 from ecueditor.core.defs.parser import DefinitionDocument
-from ecueditor.core.defs.model import RomId, RomDefinition
+from ecueditor.core.defs.model import AxisDef, RomId, RomDefinition, ScaleDef, TableDef
 from ecueditor.core.defs.importers import romraider_xml  # noqa: F401  (register native importer)
 from ecueditor.core.defs.importers.base import DefinitionImporter
 from ecueditor.core.memory import model_for_match
 from ecueditor.core.memory.base import MemoryModel
 from ecueditor.core.memory.linear_offset import LinearOffsetMemoryModel
 from ecueditor.core.plugins.registry import IMPORTERS
+from ecueditor.core.rom import storage
+from ecueditor.core.rom.table import (
+    cell_file_offsets,
+    definition_data_cell_count,
+    definition_data_offsets,
+)
+from ecueditor.core.scaling.expression import compile_expression
+from ecueditor.core.scaling.scale import Scale
 from ecueditor.core.errors import DefinitionError
 
 _log = logging.getLogger(__name__)
@@ -51,6 +59,127 @@ def _format_image_size(size: int) -> str:
     return f"{size:,} bytes"
 
 
+def _preflight_scale(
+    scale: ScaleDef | None,
+    context: str,
+    *,
+    require_inverse: bool,
+) -> None:
+    if scale is None:
+        return
+    try:
+        compile_expression(scale.expression)
+        if scale.to_byte.strip():
+            compile_expression(scale.to_byte)
+        elif require_inverse:
+            Scale(expression=scale.expression).to_raw(0.0)
+    except Exception as exc:
+        raise DefinitionError(f"{context}: {exc}") from exc
+
+
+def _axis_cell_count(axis: AxisDef, table: TableDef) -> int:
+    dimension = table.size_x if axis.role == "X" else table.size_y
+    return axis.size if axis.size is not None else (dimension or 1)
+
+
+def _preflight_axis(
+    axis: AxisDef | None,
+    table: TableDef,
+    model: MemoryModel | None,
+    image_size: int | None,
+    context: str,
+) -> None:
+    if axis is None:
+        return
+    axis_context = f"{context} {axis.role} axis"
+    _preflight_scale(axis.scale, axis_context, require_inverse=not table.locked)
+    count = _axis_cell_count(axis, table)
+    if count <= 0:
+        raise DefinitionError(f"{axis_context}: invalid cell count {count}")
+    expected = (
+        definition_data_cell_count(table)
+        if table.type == "2D"
+        else (table.size_x or 1) if axis.role == "X" else (table.size_y or 1)
+    )
+    if table.type in {"2D", "3D"} and count != expected:
+        raise DefinitionError(
+            f"{axis_context}: {count} cells do not match table dimension {expected}"
+        )
+    if (
+        axis.static_values is not None
+        and all(isinstance(value, float) for value in axis.static_values)
+        and len(axis.static_values) != expected
+    ):
+        raise DefinitionError(
+            f"{axis_context}: {len(axis.static_values)} static values "
+            f"do not match table dimension {expected}"
+        )
+    if axis.storage_address is None:
+        return
+    try:
+        width = storage.storage_width(axis.storage_type or "uint8")
+    except Exception as exc:
+        raise DefinitionError(f"{axis_context}: {exc}") from exc
+    if model is not None and image_size is not None:
+        for index in range(count):
+            offsets = cell_file_offsets(
+                model,
+                axis.storage_address + index * width,
+                axis.storage_type or "uint8",
+            )
+            if any(offset < 0 or offset >= image_size for offset in offsets):
+                raise DefinitionError(
+                    f"{axis_context}: storage extends outside the declared image"
+                )
+
+
+def _preflight_document(doc: DefinitionDocument) -> None:
+    seen: set[RomId] = set()
+    for rid in doc.rom_ids:
+        if not rid.xmlid or rid in seen:
+            continue
+        seen.add(rid)
+        definition = doc.resolve_match(rid)
+        model = model_for_match(rid, rid.filesize) if rid.filesize is not None else None
+        for table in definition.tables.values():
+            context = f"ROM {rid.xmlid!r} table {table.name!r}"
+            if table.storage_address is not None and table.type == "3D" and (
+                table.size_x is None or table.size_y is None
+            ):
+                raise DefinitionError(f"{context}: missing sizex/sizey")
+            for dimension in (table.size_x, table.size_y):
+                if dimension is not None and dimension <= 0:
+                    raise DefinitionError(
+                        f"{context}: invalid table dimension {dimension}"
+                    )
+            _preflight_scale(
+                table.scale,
+                context,
+                require_inverse=not table.locked,
+            )
+            try:
+                storage.storage_width(table.storage_type or "uint8")
+                offsets = (
+                    definition_data_offsets(table, model)
+                    if model is not None
+                    else frozenset()
+                )
+            except Exception as exc:
+                raise DefinitionError(f"{context}: {exc}") from exc
+            if rid.filesize is not None and any(
+                offset < 0 or offset >= rid.filesize for offset in offsets
+            ):
+                raise DefinitionError(
+                    f"{context}: storage extends outside the declared image"
+                )
+            _preflight_axis(
+                table.x_axis, table, model, rid.filesize, context
+            )
+            _preflight_axis(
+                table.y_axis, table, model, rid.filesize, context
+            )
+
+
 class DefinitionLibrary:
     def __init__(self, paths: Sequence[str | Path], *, strict: bool = False) -> None:
         self._paths = [Path(p) for p in paths]
@@ -65,6 +194,7 @@ class DefinitionLibrary:
                         "definition importer must return a DefinitionDocument, "
                         f"not {type(doc).__name__}"
                     )
+                _preflight_document(doc)
                 rom_count = len(doc.rom_ids)
             except (Exception, SystemExit) as exc:  # any plugin import failure is a per-path fact
                 if strict:
@@ -76,6 +206,14 @@ class DefinitionLibrary:
 
     def document_statuses(self) -> list[DocumentStatus]:
         return list(self._statuses)
+
+    def xmlids(self) -> list[str]:
+        return sorted(dict.fromkeys(
+            rid.xmlid
+            for doc in self._docs
+            for rid in doc.rom_ids
+            if rid.xmlid
+        ))
 
     def _importer_for(self, path: Path) -> DefinitionImporter:
         for key in IMPORTERS.keys():
@@ -118,7 +256,7 @@ class DefinitionLibrary:
         grouped: dict[str, list[RomId]] = defaultdict(list)
         for rid in doc.rom_ids:
             if rid.xmlid and rid.filesize is not None and rid.internal_id_string:
-                grouped[rid.xmlid].append(rid)
+                grouped[rid.xmlid.casefold()].append(rid)
 
         evidence: dict[
             tuple[int, int, str | None, str | None], Counter[int]
@@ -204,7 +342,7 @@ class DefinitionLibrary:
         return next((
             candidate
             for candidate in doc.rom_ids
-            if candidate.xmlid == rid.xmlid
+            if candidate.xmlid.casefold() == rid.xmlid.casefold()
             and candidate.internal_id_string == rid.internal_id_string
             and candidate.filesize == filesize
             and candidate.memmodel == memmodel
@@ -284,7 +422,10 @@ class DefinitionLibrary:
 
     def force_load(self, image: bytes, xmlid: str) -> tuple[RomDefinition, MemoryModel]:
         for doc in self._docs:
-            rid = next((r for r in doc.rom_ids if r.xmlid == xmlid), None)
+            rid = next((
+                r for r in doc.rom_ids
+                if r.xmlid.casefold() == xmlid.casefold()
+            ), None)
             if rid is not None:
                 return doc.resolve_match(rid), model_for_match(rid, len(image))
         raise DefinitionError(f"no definition with xmlid {xmlid!r} in library")
