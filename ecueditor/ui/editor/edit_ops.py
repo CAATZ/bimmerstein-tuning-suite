@@ -84,30 +84,6 @@ def interpolate_vertical(model: TableGridModel, indexes) -> None:
         for col in cols.values():
             _lerp_line(model, sorted(col, key=lambda i: i.row()))
 
-def interpolate_2d(model: TableGridModel, indexes) -> None:
-    """Bilinear fill of the selection's bounding rectangle from its four corner cells."""
-    with model.edit_group():
-        rows = sorted({i.row() for i in indexes}); cols = sorted({i.column() for i in indexes})
-        if len(rows) < 2 or len(cols) < 2:
-            interpolate_horizontal(model, indexes); return
-        r0, r1, c0, c1 = rows[0], rows[-1], cols[0], cols[-1]
-        q00 = model.data(model.index(r0, c0), Qt.ItemDataRole.EditRole)
-        q01 = model.data(model.index(r0, c1), Qt.ItemDataRole.EditRole)
-        q10 = model.data(model.index(r1, c0), Qt.ItemDataRole.EditRole)
-        q11 = model.data(model.index(r1, c1), Qt.ItemDataRole.EditRole)
-        for r in range(r0, r1 + 1):
-            ty = (r - r0) / (r1 - r0)
-            for c in range(c0, c1 + 1):
-                tx = (c - c0) / (c1 - c0)
-                top = q00 + (q01 - q00) * tx
-                bot = q10 + (q11 - q10) * tx
-                model.setData(
-                    model.index(r, c),
-                    top + (bot - top) * ty,
-                    Qt.ItemDataRole.EditRole,
-                )
-
-
 def _selection_rectangle(indexes) -> tuple[list[int], list[int]]:
     valid = [index for index in indexes if index.isValid()]
     rows = sorted({index.row() for index in valid})

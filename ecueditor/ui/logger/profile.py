@@ -97,7 +97,7 @@ def apply_profile(panel, profile: LoggerProfile) -> None:
 
 def profile_from_panel(panel, *, port: str | None = None,
                        logfile_dir: str | None = None) -> LoggerProfile:
-    """Snapshot the selection panel into a RomRaider-shaped logger profile."""
+    """Snapshot the selection panel into an XML logger profile."""
     views = {v: set(panel.view_ids(v)) for v in ("livedata", "graph", "dash")}
     def entries(pane) -> list[ProfileEntry]:
         return [ProfileEntry(id=cid, units=panel.units_for(cid),

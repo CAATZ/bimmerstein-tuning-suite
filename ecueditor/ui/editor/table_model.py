@@ -169,7 +169,7 @@ class TableGridModel(QAbstractTableModel):
             return False
         try:
             raw = round(self.current_scale.to_raw(float(value)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return False
         automatic_group = self._edit_depth == 0 and not self._restoring_history
         if automatic_group:
@@ -265,7 +265,7 @@ class TableGridModel(QAbstractTableModel):
         cell = axis.cell_at(section, 0)
         try:
             raw = round(cell.scale.to_raw(float(value)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return False
         automatic_group = self._edit_depth == 0 and not self._restoring_history
         if automatic_group:

@@ -2,14 +2,14 @@
 
 **ECU Calibration and Data Logging**
 
-Version 0.1.0 Beta 12
+Version 0.1.0 Beta 13
 Windows x64
 
 BimmerStein Tuning Suite is a desktop calibration editor and live-data logger. The current beta
 focuses on BMW MS41 while retaining an extensible definition and plugin architecture for other
 platforms.
 
-This manual describes the Beta 12 release. Screenshots use synthetic demonstration data and do not
+This manual describes the Beta 13 release. Screenshots use synthetic demonstration data and do not
 contain a production ROM or proprietary definition.
 
 <!-- pagebreak -->
@@ -35,12 +35,12 @@ working as designed.
 
 ### Beta scope
 
-Beta 12 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
+Beta 13 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
 ECU versions, interfaces, Windows systems, and display-scaling combinations still need validation.
 Check multi-byte logger channels carefully because a channel definition may need explicit byte
 order information.
 
-Not implemented in Beta 12: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
+Not implemented in Beta 13: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
 transports.
 
 <!-- pagebreak -->
@@ -49,12 +49,12 @@ transports.
 
 ### Windows installer
 
-1. Download either Beta 12 setup executable from the project release page. The `Nuitka` filename
+1. Download either Beta 13 setup executable from the project release page. The `Nuitka` filename
    suffix identifies the compiled build; both packages contain the same application and resources.
 2. Run the installer and choose the destination folder.
 3. Start **BimmerStein Tuning Suite** from the Start menu or desktop shortcut.
 
-The Beta 12 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
+The Beta 13 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
 that the filename and SHA-256 checksum match the release before continuing.
 
 ### Portable package
@@ -373,8 +373,9 @@ Setting a revert point does not save the ROM file. It also does not erase the or
 ### Compare
 
 Use the table **Compare** menu to show changes or compare the active table against a compatible
-table. **Compare > Compare Images** compares open ROM images. Use **Window > Compare Active With**
-to choose two open views for the side-by-side workspace.
+table. **Compare > Compare Images** compares open ROM images by table values, dimensions, and
+X/Y axes. Axis value, length, and presence differences are included, including static axes.
+Use **Window > Compare Active With** to choose two open views for the side-by-side workspace.
 
 Comparison colors use a symmetric difference scale: neutral cells sit at the center, while stronger
 blue or red saturation indicates a larger negative or positive difference. The legend always shows
@@ -495,6 +496,10 @@ they are estimates rather than chassis-dyno measurements.
 Switch-triggered logging can arm recording around a defined switch transition. Confirm the selected
 switch and trigger behavior in a safe stationary test before relying on it.
 
+Channel units stay fixed while a CSV recording is active, including recordings started by a switch.
+Loading a profile during recording preserves those units. Stop recording before changing units so
+the file headers and recorded values remain consistent.
+
 Logger profiles save channel/view selections, port, and log directory for reuse. They do not embed
 the ECU definition itself.
 
@@ -596,15 +601,14 @@ files.
 
 - Project: [github.com/CAATZ/bimmerstein-tuning-suite](https://github.com/CAATZ/bimmerstein-tuning-suite)
 - Issues: [Report a bug or request a feature](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
-- Release notes: [Beta 12 release notes](../RELEASE_NOTES.md)
+- Release notes: [Beta 13 release notes](../RELEASE_NOTES.md)
 - Licensing: [GNU GPL and third-party notices](../THIRD_PARTY_NOTICES.md)
 
 Useful bug reports include the ECU or ROM version, Windows version, display-scaling percentage,
 application theme, definition version, affected table or parameter, exact reproduction steps, and
 screenshots. Do not attach proprietary or personal files unless you intend to share them.
 
-BimmerStein Tuning Suite is independent software. It supports compatible public formats and
-workflows but is not a Git fork of RomRaider. See the third-party notices for retained credits,
+BimmerStein Tuning Suite is independent software. See the third-party notices for retained credits,
 source references, and licenses.
 
 Copyright (C) 2026 CAATZ and contributors. Licensed under GPL-2.0-or-later.

@@ -1344,7 +1344,7 @@ class MainWindow(QMainWindow):
     def _on_document_edited(self, doc) -> None:
         if self._reloading_rom:
             return
-        # RomRaider semantics: a storage edit updates every table/axis alias in the ROM. The
+        # A storage edit updates every table/axis alias in the ROM. The
         # core has already synchronized their DataCells; repaint any other open views that
         # overlap this table's data or axes. Guard the signals emitted by refresh_from_table()
         # so they update dirty state without recursively walking the same alias set.
@@ -1564,7 +1564,7 @@ class MainWindow(QMainWindow):
         configured = getattr(s, "cars_def_path", "") if s is not None else ""
         candidates = ([Path(configured)] if configured
                       else sorted(Path(def_path).parent.glob("*cars_def.xml")))
-        for p in candidates:                       # RomRaider search-path analogue (fact base §4.4)
+        for p in candidates:
             if p.is_file():
                 try:
                     return load_car_profiles(p)
@@ -1730,7 +1730,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, f"About {PRODUCT_NAME}",
             f"<b>{PRODUCT_NAME} {display_version(__version__)}</b><br>"
             f"{PRODUCT_TAGLINE}<br><br>"
-            "A modular, RomRaider-compatible ROM calibration editor, live data logger, "
+            "A modular ROM calibration editor, live data logger, "
             "and virtual dyno.<br><br>"
             "Copyright © 2026 CAATZ and contributors.<br>"
             "Licensed under GPL-2.0-or-later.<br><br>"

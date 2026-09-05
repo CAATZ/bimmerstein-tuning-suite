@@ -30,7 +30,7 @@ class Conversion:
     expr: str
     format: str
     storage_type: str = "uint8"
-    endian: str | None = None                 # None => BIG default (RomRaider)
+    endian: str | None = None                 # None => BIG default for logger definitions
     gauge_min: float | None = None
     gauge_max: float | None = None
     gauge_step: float | None = None
@@ -107,8 +107,8 @@ class LoggerChannel:
         endian = conv.endian if conv else None
         value = int.from_bytes(chunk, "little" if endian == "little" else "big")
         if self.bit is not None:
-            # RomRaider's EcuParameterConvertor returns the selected bit directly and does not
-            # evaluate the conversion expression for <address bit="N"> channels.
+            # Return the selected bit directly without evaluating the conversion expression
+            # for <address bit="N"> channels.
             return float(1 if value & (1 << self.bit) else 0)
         if conv is None:
             return float(value)

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b12"><strong>Download Beta 12</strong></a>
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b13"><strong>Beta 13 release</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf">User Manual</a>
   &nbsp;&middot;&nbsp;
@@ -30,8 +30,8 @@ BimmerStein Tuning Suite edits ECU calibration files, displays live data, record
 performs virtual-dyno analysis. BMW MS41 remains the byte-verified checksum focus, while
 definition-proven partial/full editing now extends the editor workflow to additional ECU families.
 
-This is an independent project. It supports RomRaider-compatible definition formats and familiar
-calibration workflows, but it is not a Git fork of RomRaider.
+This is an independent project with support for compatible XML definitions and calibration
+workflows.
 
 <p align="center">
   <img src="manual/images/editor-overview.png" alt="BimmerStein Tuning Suite editor workspace" width="920">
@@ -39,14 +39,14 @@ calibration workflows, but it is not a Git fork of RomRaider.
 
 ## Beta release
 
-The current public beta is **0.1.0 Beta 12** (`0.1.0b12`):
+This release is **0.1.0 Beta 13** (`0.1.0b13`):
 
-[Download BimmerStein Tuning Suite 0.1.0 Beta 12](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b12)
+[BimmerStein Tuning Suite 0.1.0 Beta 13 release](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b13)
 
 The release provides:
 
-- A PyInstaller Windows installer and portable ZIP.
-- A Nuitka Windows installer and portable ZIP (`Windows-x64-Nuitka-*`) as a compiled alternative.
+- A standard Windows installer and portable ZIP.
+- A compiled Windows installer and portable ZIP (`Windows-x64-Nuitka-*`).
 - A corresponding-source ZIP.
 - SHA-256 checksums and an exact build-environment inventory for each build backend.
 
@@ -57,12 +57,13 @@ may display an unknown-publisher warning.
 
 ## Current capabilities
 
-- Open calibration BIN files using user-supplied RomRaider-compatible XML definitions.
+- Open calibration BIN files using user-supplied compatible XML definitions.
 - Show separate **Partial BIN** and **Full BIN** sections when duplicate definition framings prove
   how the calibration region maps into a full image.
 - Edit scalar values, switches, table values, and table axes.
 - Propagate edits across tables that share the same physical axis data.
 - Copy, paste, interpolate selections, compare, undo, and create revert points.
+- Compare open images by table values, dimensions, and X/Y axes, including static axes.
 - Open curves and maps in the integrated Map Studio to expand padded low-density tables, resample
   onto editable breakpoint grids, repair or smooth values, and review changes before one-step apply.
 - Scale the current MAF table or a managed transfer function directly into a definition-backed
@@ -73,6 +74,7 @@ may display an unknown-publisher warning.
 - Inspect parameter descriptions, storage addresses, scaling, ranges, and related metadata.
 - Use deterministic content-sized table windows with compact or normal table density.
 - Poll and record DS2 live data through supported serial transports.
+- Keep channel units fixed during CSV recording so samples retain the units in the file headers.
 - Display live data in tables, graphs, gauges, and dashboards.
 - Perform virtual-dyno analysis from recorded data.
 - Extend supported transports, protocols, definitions, checksums, and analyses through plugins.
@@ -143,6 +145,5 @@ version 2 or, at your option, any later version (`GPL-2.0-or-later`). See [LICEN
 complete terms. Copyright (C) 2026 CAATZ and contributors.
 
 Some implementation, especially the virtual-dyno physics formulas, is adapted from RomRaider.
-Other parts implement compatible public formats or documented behavior without sharing RomRaider's
-Git history. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for source references, retained
-copyright notices, and separately licensed bundled resources.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for source references, retained copyright
+notices, and separately licensed bundled resources.

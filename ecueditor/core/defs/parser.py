@@ -64,7 +64,7 @@ def _validate_supported_dialect(root: ET.Element) -> None:
         "units",
     }
     if next(root.iter("scalingbase"), None) is not None:
-        raise DefinitionError("unsupported RomRaider <scalingbase> inheritance")
+        raise DefinitionError("unsupported <scalingbase> inheritance")
     for table in root.iter("table"):
         table_name = table.get("name") or "<unnamed>"
         base = table.get("base")
@@ -116,7 +116,6 @@ def _romid_of_node(rom: ET.Element) -> RomId:
 class DefinitionDocument:
     def __init__(self, path: str | Path, root: ET.Element) -> None:
         self.path = Path(path)
-        self._root = root
         self._rom_nodes = list(root.iter("rom"))
 
     @property

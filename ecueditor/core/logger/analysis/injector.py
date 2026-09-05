@@ -113,7 +113,7 @@ class InjectorAnalysis:
         latency = -intercept / slope if slope != 0 else 0.0
         notes: list[str] = []
 
-        # flow scaling: SET (configurable target; MS41 has no such table by RomRaider's name -> fact base 7.4)
+        # Flow scaling: SET a configurable target; the default table name is absent in MS41 (fact base 7.4).
         flow_tbl = next((rom.tables[n] for n in self.flow_table_candidates if n in rom.tables), None)
         if flow_tbl is None:
             notes.append(f"Injector: flow-scaling table not found "
@@ -123,7 +123,7 @@ class InjectorAnalysis:
                 cell.set_real(flow)
             notes.append(f"Injector: set flow scaling {flow:.1f} cc/min in {flow_tbl.name!r}")
 
-        # latency: ADD the offset to each dead-time cell (shifts the curve, RomRaider semantics)
+        # Latency: ADD the offset to each dead-time cell, shifting the curve.
         if self.latency_table in rom.tables:
             lat = rom.tables[self.latency_table]
             for cell in lat.cells:

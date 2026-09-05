@@ -22,7 +22,7 @@ class EditorSettings:
     # library
     definition_paths: list[str] = field(default_factory=list)
     # logger composition
-    logger_definition_path: str = ""    # RomRaider logger-definition XML; "" = prompt on first launch
+    logger_definition_path: str = ""    # logger-definition XML; "" = prompt on first launch
     cars_def_path: str = ""             # cars_def.xml for dyno CarProfiles; "" = search next to the logger def
     # checksum (spec 4.1: per-ROM manager override, keyed by xmlid; empty = automatic binding)
     checksum_override: dict[str, str] = field(default_factory=dict)
@@ -100,11 +100,14 @@ def _threshold_map(value: object) -> dict[str, list[str | float]]:
         if not isinstance(key, str) or not isinstance(item, list) or len(item) != 2:
             continue
         mode, limit = item
-        if mode not in {"above", "below"}:
+        if not isinstance(mode, str) or mode not in {"above", "below"}:
             continue
         if isinstance(limit, bool) or not isinstance(limit, (int, float)):
             continue
-        numeric_limit = float(limit)
+        try:
+            numeric_limit = float(limit)
+        except OverflowError:
+            continue
         if not math.isfinite(numeric_limit):
             continue
         thresholds[key] = [mode, numeric_limit]
@@ -122,7 +125,7 @@ def load_settings(path: str | Path | None = None) -> EditorSettings:
         return EditorSettings()             # valid JSON, but not an object (null / scalar / array)
     try:
         version = int(raw.get("settings_version", 1))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         version = 1
     if version < 2:                                  # v1 migration (spec D12)
         raw = {k: v for k, v in raw.items() if k not in _DELETED_V1_KEYS}

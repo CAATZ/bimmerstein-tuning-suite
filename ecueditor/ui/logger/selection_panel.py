@@ -15,8 +15,8 @@ _VIEW_COLUMNS = {"livedata": 3, "graph": 4, "dash": 5}
 
 class _CheckboxList(QGroupBox):
     """A titled 6-column table: [poll check] name [units combo] [Data][Graph][Dash],
-    one row per channel. Checking the poll column defaults all three view columns on
-    (RomRaider default); each view column also toggles independently thereafter."""
+    one row per channel. Checking the poll column turns all three view columns on;
+    each view column also toggles independently thereafter."""
     changed = Signal()
 
     def __init__(self, title: str) -> None:
@@ -25,6 +25,7 @@ class _CheckboxList(QGroupBox):
         self._table.setHorizontalHeaderLabels(["", "Parameter", "Units", "Data", "Graph", "Dash"])
         self._table.verticalHeader().setVisible(False)
         self._rows: dict[str, tuple[QTableWidgetItem, QComboBox | None, dict[str, QTableWidgetItem]]] = {}
+        self._units_enabled = True
         lay = QVBoxLayout(self)
         lay.addWidget(self._table)
         self._table.itemChanged.connect(self._on_item_changed)
@@ -32,6 +33,9 @@ class _CheckboxList(QGroupBox):
     def set_channels(self, channels: Sequence[Any]) -> None:
         # Accepts any id/name row: a LoggerChannel (units via .conversion.units) OR an
         # ExternalDataItem-shaped object (units via .units, no .conversion) — duck-typed.
+        locked_units = {
+            cid: self.units_for(cid) for cid in self._rows
+        } if not self._units_enabled else {}
         self._table.blockSignals(True)
         self._table.setRowCount(0)
         self._rows.clear()
@@ -52,6 +56,8 @@ class _CheckboxList(QGroupBox):
                 conversion.units for conversion in conversions
             )) or [units]
             combo.addItems(available_units)
+            if (previous_units := locked_units.get(ch.id)) is not None:
+                combo.setCurrentText(previous_units)
             combo.currentTextChanged.connect(lambda _text: self.changed.emit())
             self._table.setCellWidget(r, 2, combo)
             views: dict[str, QTableWidgetItem] = {}
@@ -63,6 +69,7 @@ class _CheckboxList(QGroupBox):
                 views[view] = view_item
             self._rows[ch.id] = (chk, combo, views)
         self._table.blockSignals(False)
+        self.set_units_enabled(self._units_enabled)
 
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
         col = item.column()
@@ -97,11 +104,18 @@ class _CheckboxList(QGroupBox):
 
     def set_units(self, channel_id: str, units: str) -> None:
         _chk, combo, _views = self._rows[channel_id]
-        if combo is None:
+        if combo is None or not self._units_enabled:
             return
         index = combo.findText(units)
         if index >= 0:
             combo.setCurrentIndex(index)
+
+    def set_units_enabled(self, enabled: bool) -> None:
+        self._units_enabled = enabled
+        for _chk, combo, _views in self._rows.values():
+            if combo is not None:
+                combo.setEnabled(enabled)
+                combo.setToolTip("" if enabled else "Stop file logging to change units")
 
     def view_ids(self, view: str) -> list[str]:
         return [cid for cid, (_chk, _combo, views) in self._rows.items()
@@ -178,6 +192,10 @@ class ParameterSelectionPanel(QWidget):
             for channel_id in ids
             if (units := self.units_for(channel_id)) is not None
         }
+
+    def set_units_enabled(self, enabled: bool) -> None:
+        for pane in self._panes:
+            pane.set_units_enabled(enabled)
 
     def view_ids(self, view: str) -> list[str]:
         out: list[str] = []

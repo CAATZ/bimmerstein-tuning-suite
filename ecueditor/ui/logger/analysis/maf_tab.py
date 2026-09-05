@@ -160,8 +160,7 @@ class MafTab(QtWidgets.QWidget):
             notes = ["Update MAF: no ROM loaded"]
         elif self._applied and not self.confirm_reapply(
                 "MAF corrections were already applied to this ROM.\n"
-                "Applying again multiplies the correction onto itself (RomRaider apply-once "
-                "semantics). Apply again anyway?"):
+                "Applying again multiplies the correction onto itself. Apply again anyway?"):
             notes = ["Update MAF: already applied — skipped (Reset or load another ROM to re-arm)"]
         else:
             self.apply_filters()

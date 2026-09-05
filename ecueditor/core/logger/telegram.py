@@ -1,4 +1,4 @@
-"""RomRaider-compatible DS2 address-list polling for logger definitions.
+"""DS2 address-list polling for logger definitions.
 
 For logger channels declared as ``group=0x0B`` / ``subgroup=0x01``, the ECU is
 loaded with the currently selected addresses once and subsequently polled with
@@ -25,7 +25,7 @@ def _protocol_byte(value: str | None) -> int | None:
 
 
 def is_address_list_channel(channel: LoggerChannel) -> bool:
-    """Whether RomRaider routes this logger channel through DS2 SET_ADDRESS."""
+    """Whether this logger channel uses DS2 SET_ADDRESS polling."""
     return _protocol_byte(channel.group) == 0x0B and _protocol_byte(channel.subgroup) == 0x01
 
 
@@ -39,7 +39,7 @@ class TelegramSlot:
 
     @property
     def entry(self) -> tuple[int, int]:
-        # RomRaider DS2LoggerProtocol: addresses below 0x1C are ADC/procedure
+        # DS2 address-list entries below 0x1C are ADC/procedure
         # selectors (type 2); normal addresses use width-1 (0 byte, 1 word).
         type_flag = 0x02 if self.address < 0x1C else self.width - 1
         return type_flag, self.address
@@ -57,7 +57,7 @@ def telegram_slots(
         if not addresses or addresses[0].address is None:
             raise ValueError(f"logger channel {channel.id} has no address for ECU {ecu_id}")
         conversion_type = channel.conversion.storage_type if channel.conversion else "uint8"
-        # This matches RomRaider EcuQueryData: use the larger of the number of
+        # Use the larger of the number of
         # address bytes represented by the definition and the conversion width.
         width = max(len(addresses), storage_width(conversion_type))
         slots.append(TelegramSlot(channel, addresses[0].address, width))

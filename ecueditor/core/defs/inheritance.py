@@ -1,4 +1,4 @@
-"""Definition-inheritance chain walk + RomRaider-compatible axis merge.
+"""Definition-inheritance chain walk and role-based axis merge.
 
 Ported from `ms41def.py` (`chain_for`, `pick_rom`, `_ancestor_chain`, `resolve_tables`,
 lines ~93-183) with the same three laws: BASE-vs-derived scoping (most-derived
@@ -65,7 +65,7 @@ def _scale_of(
     return ScaleDef(
         units=text("units", base.units),
         expression=text("expression", base.expression),
-        # RomRaider resets this one field whenever a scaling node omits it.
+        # The definition dialect resets this field whenever a scaling node omits it.
         to_byte=sc.get("to_byte", ""),
         format=text("format", base.format),
         fine_increment=number("fineincrement", base.fine_increment),
@@ -74,7 +74,7 @@ def _scale_of(
 
 
 def _description_of(node: ET.Element) -> str | None:
-    """Return either supported RomRaider description spelling.
+    """Return either supported definition description spelling.
 
     The compact fixtures and some imported definitions use a ``description``
     attribute.  The MS41 definition corpus uses a child ``<description>``
@@ -133,7 +133,7 @@ def pick_rom(by_xid: dict[str, list[ET.Element]], xid: str) -> ET.Element | None
 
 
 def chain_for(by_xid: dict[str, list[ET.Element]], xid: str) -> list[str]:
-    """inheritance chain, ROOT first ... derived last (RomRaider apply order)."""
+    """Inheritance chain in application order: root first, derived last."""
     ch: list[str] = []
     cur: str | None = xid.casefold()
     seen: set[str] = set()
@@ -228,7 +228,7 @@ def _resolve_table_layers(layers: list[ET.Element]) -> dict[str, dict]:
             sc = _scale_of(tbl, e.get("scale"))
             if sc is not None:
                 e["scale"] = sc
-            # RomRaider replaces a same-name state in place and appends new states.
+            # Replace a same-name state in place and append new states.
             for state in tbl.findall("state"):
                 item = (state.get("name", ""), state.get("data", "0"))
                 index = next((
@@ -239,7 +239,7 @@ def _resolve_table_layers(layers: list[ET.Element]) -> dict[str, dict]:
                     e["states"].append(item)
                 else:
                     e["states"][index] = item
-            # Bitwise presets append in RomRaider; duplicate names are allowed.
+            # Bitwise presets append; duplicate names are allowed.
             e["bits"].extend(
                 (bit.get("name", ""), _dec(bit.get("position")))
                 for bit in tbl.findall("bit")
@@ -249,7 +249,7 @@ def _resolve_table_layers(layers: list[ET.Element]) -> dict[str, dict]:
                 role = _role(ax.get("type"))
                 if role is None:
                     continue
-                # RomRaider Table2D owns one axis and accepts either X/Y tags.  Some MS41
+                # A 2D table owns one axis and accepts either X/Y tags. Some MS41
                 # derived definitions change that tag while supplying only a new address.
                 # Keep one accumulator so the base metadata follows the derived role.
                 key = "2D" if e.get("type") == "2D" else role
@@ -352,7 +352,7 @@ def resolve_rom_element(
         try:
             tables[name] = _build_table(e)
         except DefinitionError as exc:
-            # RomRaider definition sets commonly contain address-only override stubs whose
+            # Definition sets commonly contain address-only override stubs whose
             # matching base table is absent. They cannot become editable tables, but their
             # omission is expected and can occur repeatedly while candidate framings are
             # inspected. Keep that diagnostic available without flooding a normal console.

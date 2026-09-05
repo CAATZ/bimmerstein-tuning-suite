@@ -7172,7 +7172,7 @@
       "id": "nissan-350z-3-5-inch-tube",
       "manufacturer": "Nissan",
       "notes": [
-        "Literal RomRaider kg/hr values preserved row-major from B3:Q18; no smoothing or repair applied.",
+        "Literal table kg/hr values preserved row-major from B3:Q18; no smoothing or repair applied.",
         "The companion flat B1:B256 values are exactly one quarter of this curve.",
         "Display name and 3.5-inch inside-diameter tube description were supplied by the user."
       ],
@@ -7211,7 +7211,7 @@
     {
       "data_range": "B1:B256",
       "filename": "Nissan 350Z 3.5 Inches tube transfer function transposed..xlsx",
-      "relationship": "B1:B256 equals the RomRaider Table3D values divided by 4",
+      "relationship": "B1:B256 equals the Table3D values divided by 4",
       "sha256": "D707D9B6BB01A72857B07005724048F360E1D2B4355F6167239E4567DDF01E48",
       "sheet": "Hoja1",
       "source_area": "A1:B256",
@@ -7225,7 +7225,7 @@
       "sha256": "C1C72076DEE19B0759D79B7FE48F8A2A19EEF9199D858927CAFAC52136991588",
       "sheet": "Hoja1",
       "source_area": "A1:Q18",
-      "units": "RomRaider Table3D displayed kg/hr (confirmed by user)",
+      "units": "Table3D displayed kg/hr (confirmed by user)",
       "x_axis_range": "A2:P2",
       "y_axis_range": "A3:A18"
     }

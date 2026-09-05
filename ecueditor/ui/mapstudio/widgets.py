@@ -634,9 +634,7 @@ class ArrayTableWidget(QTableWidget):
         scaled_row_floor = max(1, math.floor(self._row_floor * scale))
         scaled_padding = max(1, math.floor(self._row_padding * scale))
         value_height = metrics.height() + scaled_padding
-        row_heights = []
-        for row in range(self.rowCount()):
-            row_heights.append(max(scaled_row_floor, value_height))
+        row_heights = [max(scaled_row_floor, value_height)] * self.rowCount()
         return preferred, minimum, row_heights, font
 
     def _font_for_zoom(self, percent: int) -> QFont:

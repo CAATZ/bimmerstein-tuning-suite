@@ -9,7 +9,7 @@ import numpy as np
 from ecueditor.core.dyno.profile import CarProfile
 
 def air_density(temp_c: float, pressure_pa: float, humidity_pct: float) -> float:
-    """Humid-air density (kg/m^3). Ported verbatim from RomRaider calculateEnv (fact base §4.3)."""
+    """Humid-air density (kg/m^3), using the reference environment formula (fact base §4.3)."""
     t = temp_c + 273.15                                          # Kelvin
     p_sat = 610.78 * 10.0 ** ((7.5 * t - 2048.625) / (t - 35.85))
     p_v = (humidity_pct / 100.0) * p_sat
@@ -31,7 +31,7 @@ def rpm_from_speed(vs: float, rpm2mph: float, *, kmh: bool) -> float:
     """rpm from vehicle speed. mph logs: vs*rpm2mph. km/h logs: vs*rpm2mph/1.609344 (fact base §4.3)."""
     return vs * rpm2mph / 1.609344 if kmh else vs * rpm2mph
 
-MPH_PER_MS_TO_G = 45.5486542443     # RomRaider calcHp constant, verbatim (fact base §7.5 quirk)
+MPH_PER_MS_TO_G = 45.5486542443     # Exact reference power-calculation constant (fact base §7.5 quirk)
 
 def accel_g(accel_mph_per_ms: float) -> float:
     return accel_mph_per_ms * MPH_PER_MS_TO_G
@@ -53,9 +53,9 @@ def torque_from_power_metric(power_kw: float, rpm: float) -> float:
     return power_kw / rpm * 9549.296748
 
 def smooth_speed(times_ms: Sequence[float], speeds: Sequence[float], order: int) -> np.poly1d:
-    """Least-squares polynomial fit of speed vs time (fact base §4.3, jamlab Polyfit equivalent).
+    """Least-squares polynomial fit of speed vs time (fact base §4.3).
     Returns a numpy poly1d in natural time coordinates so p(t) is speed and p.deriv()(t) is acceleration
-    (mph per ms). RomRaider fits raw time with order 5-19 (default 9); high orders over wide time ranges are
-    numerically stiff — that matches RomRaider and is acceptable for dyno-length pulls."""
+    (mph per ms). The reference fit uses raw time with order 5-19 (default 9); high orders over wide
+    time ranges are numerically stiff, so this approach is intended for dyno-length pulls."""
     coeffs = np.polyfit(np.asarray(times_ms, dtype=float), np.asarray(speeds, dtype=float), order)
     return np.poly1d(coeffs)

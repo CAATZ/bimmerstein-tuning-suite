@@ -83,7 +83,7 @@ class _DocumentSubWindow(QMdiSubWindow):
 
 
 class DocumentArea(QMdiArea):
-    """RomRaider-style MDI canvas while keeping documents as ordinary widgets."""
+    """MDI canvas keeping documents as ordinary widgets."""
 
     activeDocumentChanged = Signal(object)
     documentCountChanged = Signal(int)

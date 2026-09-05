@@ -147,8 +147,8 @@ class InjectorTab(QtWidgets.QWidget):
             notes = ["Update Injector: no ROM loaded"]
         elif self._applied and not self.confirm_reapply(
                 "Injector corrections were already applied to this ROM.\n"
-                "Applying again ADDS the latency offset on top of the last write (RomRaider "
-                "apply-once semantics). Apply again anyway?"):
+                "Applying again adds the latency offset on top of the last write. "
+                "Apply again anyway?"):
             notes = ["Update Injector: already applied — skipped (Reset or load another ROM to re-arm)"]
         else:
             try:

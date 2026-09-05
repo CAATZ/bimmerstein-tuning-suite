@@ -15,7 +15,7 @@ def _channel_id(header_label: str) -> str:
     return m.group(1) if m else header_label
 
 class PlaybackSource:
-    """Replays a recorded RomRaider CSV as Samples (the feature RomRaider left stubbed)."""
+    """Replay a recorded logger CSV as Samples."""
 
     def __init__(self, csv_path: Path) -> None:
         self._path = Path(csv_path)

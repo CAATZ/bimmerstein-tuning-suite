@@ -159,7 +159,7 @@ class LoggerWindow(QMainWindow):
         center_lay.addWidget(self.tabs); center_lay.addWidget(self.log_controls)
         self.setCentralWidget(center)
 
-        # Dyno + analysis tabs (Phase 6b): dyno is core RomRaider logger functionality; the
+        # Dyno + analysis tabs: dyno is core logger functionality; the
         # analysis set is driven by the ANALYSES registry (extension point #5).
         from ecueditor.core.logger.analysis.channels import ChannelMap
         from ecueditor.ui.dyno.tab import DynoTab
@@ -172,7 +172,6 @@ class LoggerWindow(QMainWindow):
         self.analysis_tabs = build_analysis_tabs(ChannelMap.ms41_defaults(), definition)
         for tab in self.analysis_tabs:
             self.tabs.addTab(tab, tab.title)
-        self._analysis_rom = None
         self._failed_analysis_tabs: set[int] = set()   # id(tab) already logged (once per tab, H10)
 
         from ecueditor.ui.logger.overlay import LiveOverlayBridge
@@ -186,8 +185,6 @@ class LoggerWindow(QMainWindow):
         self._csv.subscribe(self._on_csv_state_changed)
         self._switch_logger = SwitchTriggeredLogger(self._csv,
                                                     channels_provider=self._selected_channels)
-        self._controller_sample_hook = None
-
         self.log_controls.startRequested.connect(self._start_csv)
         self.log_controls.stopRequested.connect(self._stop_csv)
         self.log_controls.switchTriggerChanged.connect(self._arm_switch)
@@ -346,9 +343,7 @@ class LoggerWindow(QMainWindow):
             self._switch_channels = list(switches)
             self.selection_panel.set_channels(params)
             self.selection_panel.set_switches(switches)
-            log_controls = getattr(self, "log_controls", None)   # exists once Task 12 lands
-            if log_controls is not None:
-                log_controls.set_switch_channels(switches)
+            self.log_controls.set_switch_channels(switches)
             # Debounce (review #1): check() + set_view_checked() below fire ~4N+1
             # selectionChanged signals for N survivors, each triggering a full three-tab
             # rebuild via _on_selection_changed(). Block every pane's table signals across
@@ -371,7 +366,7 @@ class LoggerWindow(QMainWindow):
                         self.selection_panel.set_units(cid, units)
                     except KeyError:
                         pass
-                # check() above defaults all three view flags back on (RomRaider default) --
+                # check() above defaults all three view flags back on --
                 # re-apply the pre-repopulate per-view flags so a channel the user toggled OFF
                 # for one view (e.g. graph) doesn't silently reappear there after an ECU-ID
                 # repopulate. selected_ids() is already a subset of `checked` (only ids in
@@ -422,7 +417,6 @@ class LoggerWindow(QMainWindow):
 
     def set_active_rom(self, rom) -> None:
         """Set the active ROM used by analysis-tab apply actions; ``None`` disables writing."""
-        self._analysis_rom = rom
         for tab in self.analysis_tabs:
             tab.set_rom(rom)
 
@@ -445,6 +439,7 @@ class LoggerWindow(QMainWindow):
 
     def _on_csv_state_changed(self, active: bool, filename: str) -> None:
         self.log_controls.set_logging(active)
+        self.selection_panel.set_units_enabled(not active)
         if active:
             self._set_chip("rec", f"REC {filename}", "danger")
             self._chips["rec"].show()
@@ -531,8 +526,6 @@ class LoggerWindow(QMainWindow):
         # double every row (final-review C1).
         self._switch_logger.on_sample(sample)
         self.overlay.on_sample(sample)           # live overlay onto editor tables
-        if self._controller_sample_hook is not None:
-            self._controller_sample_hook(sample)
 
     def disconnect_clicked(self) -> None:
         self._controller_error = False

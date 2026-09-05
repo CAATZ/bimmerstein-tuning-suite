@@ -40,11 +40,11 @@ def load_dyno_samples(path: str | Path) -> list[Sample]:
                     f"ambiguous time column in {path}: matched {headers[time_col]!r} and {h!r}"
                 )
             time_col, time_scale = i, _TIME_HEADERS[b]
-        elif any(b == k or b.startswith(k) for k in _RPM_HEADERS):
+        elif b.startswith(_RPM_HEADERS):
             rpm_col = i
-        elif any(b.startswith(k) for k in _THROTTLE_HEADERS):
+        elif b.startswith(_THROTTLE_HEADERS):
             thr_col = i
-        elif any(b.startswith(k) for k in _SPEED_HEADERS):
+        elif b.startswith(_SPEED_HEADERS):
             vs_col = i
     if time_col is None or time_scale is None:
         raise ECUEditorError(

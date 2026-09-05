@@ -324,7 +324,7 @@ class RomImage:
         return section.definition.romid.memmodel_endian or "little"
 
     def _bind_live_storage_aliases(self) -> None:
-        """Index live DataCells by physical ROM bytes, following RomRaider's byte mapping."""
+        """Index live DataCells by their mapped physical ROM bytes."""
         for owner in self._tables_by_key.values():
             memory_model = self.memory_model_for(owner)
             endian_default = self.endian_default_for(owner)
@@ -361,8 +361,7 @@ class RomImage:
                 binding.storage_type, binding.little_endian,
             )
             if binding.cell.raw != value:
-                # Preserve each alias's own original/revert baseline, exactly as RomRaider's
-                # updateBinValueFromMemory() does after a shared-address edit.
+                # Preserve each alias's own original/revert baseline after a shared-address edit.
                 binding.cell.sync_raw_from_storage(value)
 
     def storage_aliases(self, table: Table) -> frozenset[Table]:

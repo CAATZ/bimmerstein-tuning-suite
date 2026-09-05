@@ -1,17 +1,17 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.0b12"
+  #define AppVersion "0.1.0b13"
 #endif
 #ifndef AppDisplayVersion
-  #define AppDisplayVersion "0.1.0 Beta 12"
+  #define AppDisplayVersion "0.1.0 Beta 13"
 #endif
 #ifndef AppNumericVersion
-  #define AppNumericVersion "0.1.0.12"
+  #define AppNumericVersion "0.1.0.13"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\.tmp\release-build\dist\ecueditor"
 #endif
 #ifndef OutputDir
-  #define OutputDir "..\release\0.1.0b12"
+  #define OutputDir "..\release\0.1.0b13"
 #endif
 #ifndef PackageSuffix
   #define PackageSuffix ""

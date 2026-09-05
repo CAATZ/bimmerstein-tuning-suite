@@ -278,12 +278,11 @@ class MafTransferFunctionManager(QDialog):
             self._records.pop(self._record_index(maf_id))
             self.maf_list.takeItem(row)
             self._current_id = None
+            if self.maf_list.count():
+                self.maf_list.setCurrentRow(min(row, self.maf_list.count() - 1))
         finally:
             self._loading = False
-        if self.maf_list.count():
-            self.maf_list.setCurrentRow(min(row, self.maf_list.count() - 1))
-        else:
-            self._set_editor_enabled(False)
+        self._load_row(self.maf_list.currentRow())
 
     def save(self) -> None:
         self._commit_current()

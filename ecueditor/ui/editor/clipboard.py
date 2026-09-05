@@ -30,7 +30,7 @@ def copy_selection(model: TableGridModel, indexes) -> None:
             if (r, c) in sel:
                 cells.append(model.current_scale.format_value(model.current_scale.to_real(model.raw_at(model.index(r, c)))))
             else:
-                cells.append("x")           # RomRaider gap placeholder
+                cells.append("x")           # Clipboard gap placeholder
         lines.append("\t".join(cells))
     _clip().setText("\n".join(lines))
 
@@ -59,7 +59,7 @@ def paste(model: TableGridModel, indexes) -> list:
                     continue
                 for c, token in enumerate(line.split("\t")):
                     col = anchor_col + c
-                    if col >= cols or token == "x":     # RomRaider gap placeholder
+                    if col >= cols or token == "x":     # Clipboard gap placeholder
                         continue
                     try:
                         value = float(token)

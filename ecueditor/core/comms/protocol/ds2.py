@@ -52,9 +52,9 @@ class DS2Protocol:
         return ds2_validate(response)
 
     def serial_params(self) -> SerialParams:
-        # logger def 9600 8E; TX 8E2 (2 stop bits) matches the hardware-proven Flasher (safe
-        # superset — the ECU's literal framing is 8E1, RX-agnostic). Timeouts ported from the
-        # Flasher: 1.5-2 s first-byte, 0.6 s inter-byte, 3 s write (the old flat 55 ms is too tight).
+        # Logger def 9600 8E; hardware-proven TX 8E2 adds a stop bit to the ECU's literal 8E1
+        # framing without affecting receive. Verified timeouts are 1.5-2 s first-byte,
+        # 0.6 s inter-byte and 3 s write; a flat 55 ms timeout is too tight.
         return SerialParams(baud=9600, databits=8, stopbits=2, parity="even",
                             connect_timeout_ms=2000, response_timeout_ms=1500,
                             inter_byte_timeout_ms=600, write_timeout_ms=3000)

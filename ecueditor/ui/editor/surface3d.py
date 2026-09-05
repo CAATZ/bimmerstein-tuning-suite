@@ -47,7 +47,7 @@ def surface_arrays(table) -> tuple["np.ndarray", "np.ndarray", "np.ndarray"]:
 def axis_positions(values) -> "np.ndarray":
     """Map real breakpoints to 0..10 while preserving non-uniform spacing.
 
-    Repeated RomRaider padding bins receive tiny visual-only gaps. Their displayed labels and
+    Repeated padding bins receive tiny visual-only gaps. Their displayed labels and
     ROM values remain unchanged, but the render grid stays strictly ordered and inspectable.
     """
     axis = np.asarray(values, dtype=float)

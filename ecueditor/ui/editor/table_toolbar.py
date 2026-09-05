@@ -123,16 +123,23 @@ class TableToolBar(QToolBar):
 
     def _on_set(self) -> None:
         if self._grid and self.set_value_edit.text():
+            try:
+                value = float(self.set_value_edit.text())
+            except ValueError:
+                return
             edit_ops.set_value(
                 cast(TableGridModel, self._grid.model()),
                 self._sel(),
-                float(self.set_value_edit.text()),
+                value,
             )
 
     def _on_math(self, operation, *, reject_zero: bool = False) -> None:
         if not self._grid or not self.math_operand_edit.text():
             return
-        operand = float(self.math_operand_edit.text())
+        try:
+            operand = float(self.math_operand_edit.text())
+        except ValueError:
+            return
         if reject_zero and operand == 0:
             self._set_math_invalid(True)
             self.math_operand_edit.setToolTip("Division by zero is not allowed")

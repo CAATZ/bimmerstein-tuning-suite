@@ -9,7 +9,7 @@ from ecueditor.core.dyno import physics
 
 @dataclass(frozen=True)
 class DynoEnv:
-    """Ambient environment for a pull. Defaults are RomRaider's (fact base §4.6)."""
+    """Ambient environment for a pull, with reference defaults (fact base §4.6)."""
     air_temp_c: float = 20.0            # 68 F
     humidity_pct: float = 60.0
     elevation_ft: float = 200.0
@@ -46,7 +46,7 @@ class DynoRun:
 
     def save(self, path: str | Path, *, units: str, smoothing_order: int,
              extra_stats: tuple[float, ...] = ()) -> None:
-        """Serialize to RomRaider's tab-header + `rpm,power,torque` CSV form (fact base §4.6).
+        """Serialize to the tab-header + `rpm,power,torque` CSV form (fact base §4.6).
 
         Tab-separated header: units, smoothing_order, maxPower, maxPower_rpm, maxTorque,
         maxTorque_rpm, *extra_stats. `units` is "Imperial" (hp/lbf-ft) or "Metric" (kW/N-m).

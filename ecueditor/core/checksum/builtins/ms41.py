@@ -9,7 +9,7 @@ from ecueditor.core.checksum.base import ChecksumReport, RegionStatus
 from ecueditor.core.errors import ChecksumError
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Ported verbatim from the MS41 Flasher checksum reference — DO NOT
+# Ported verbatim from the MS41 checksum reference — DO NOT
 # modify the algorithm. Original module docstring, preserved here for context:
 #
 # checksum.py — BMW MS41.0/.1/.2 ROM checksum verification and correction.
@@ -242,7 +242,7 @@ def checksum_state(data: bytearray) -> str:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# End of verbatim port from Flasher/checksum.py.
+# End of the reference checksum implementation.
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -251,7 +251,7 @@ class MS41Checksum:
     name = "ms41"
     def __init__(self, *, correct_program: bool = True) -> None:
         # correct_program=False for MS41.3 full reads (program-checksum layout unverified — see the
-        # Flasher/checksum.py docstring). Boot + calibration checksums are corrected regardless.
+        # reference notes above). Boot + calibration checksums are corrected regardless.
         self._correct_program = correct_program
     def validate(self, data: bytes) -> tuple[bool, list[str]]:
         return verify_checksum(bytearray(data))

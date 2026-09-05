@@ -139,7 +139,7 @@ class DynoTab(QtWidgets.QWidget):
 
     def set_profiles(self, profiles: Sequence[CarProfile]) -> None:
         """Populate the car combo (the composition root loads cars_def.xml). An empty list
-        reproduces RomRaider's missing-cars_def affordance: Record disabled + message."""
+        disables Record and shows a missing-profile message."""
         self._profiles = list(profiles)
         self.profile_combo.clear()
         self.profile_combo.addItems([p.name for p in self._profiles])
@@ -226,7 +226,7 @@ class DynoTab(QtWidgets.QWidget):
             self._finish_recording()
             return
         if self.et_mode():
-            # ET needs no car data: RomRaider registers only Vehicle Speed (fact base §4.5)
+            # ET needs no car data: only Vehicle Speed is required.
             self._et_capture = ETCapture(kmh=self._kmh)
             self._et_trace = []
             self.status_label.setText("Accelerate for 1/4 mile when ready!!")   # fact base §4.5
@@ -278,7 +278,7 @@ class DynoTab(QtWidgets.QWidget):
         ref = load_run(Path(path))
         for c in self._ref_curves:             # a 2nd overlay REPLACES the reference (H8)
             self._plot.removeItem(c)
-        # RomRaider's Open restores the units mode recorded in the file (fact base §4.6)
+        # Restore the units mode recorded in the file.
         self.units_combo.setCurrentText(ref.units if ref.units in ("Imperial", "Metric")
                                         else "Imperial")
         self._ref_curves = [
@@ -307,7 +307,7 @@ class DynoTab(QtWidgets.QWidget):
             return
         try:
             samples = load_dyno_samples(Path(path))
-        except ECUEditorError as exc:              # hostile input -> message, never a crash
+        except (ECUEditorError, OSError, ValueError) as exc:
             self.status_label.setText(str(exc))
             return
         cap = DynoCapture(p, g, DynoEnv(), tps_min=self.tps_min_field.value())
@@ -326,7 +326,10 @@ class DynoTab(QtWidgets.QWidget):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save dyno run", "",
                                                         "Dyno runs (*.dyno);;All files (*)")
         if path:
-            self.save_run(path)
+            try:
+                self.save_run(path)
+            except OSError as exc:
+                self.status_label.setText(str(exc))
 
     def _open_ref_clicked(self) -> None:
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open reference run", "",
@@ -335,7 +338,7 @@ class DynoTab(QtWidgets.QWidget):
             return
         try:
             self.overlay_reference(path)
-        except ECUEditorError as exc:
+        except (ECUEditorError, OSError, ValueError) as exc:
             self.status_label.setText(str(exc))
 
     def _load_file_clicked(self) -> None:

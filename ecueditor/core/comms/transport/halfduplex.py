@@ -15,7 +15,7 @@ class HalfDuplexTransport:
     """Base for K-line transports. Strips half-duplex TX echo BELOW ConnectionManager, so the
     manager stays echo-agnostic (backlog 'Phase 3 exit'). All byte I/O goes through overridable
     device primitives, so the echo/timeout logic is testable with a fake wire (no hardware).
-    Ported from MS41 Projects/Flasher/ds2.py::_discard_echo (byte-verified on FT232)."""
+    The reference echo-discard behavior was byte-verified on FT232."""
 
     name = "halfduplex"
 

@@ -1,2 +1,2 @@
-"""Virtual dyno — physics ported verbatim from RomRaider DynoControlPanel; fact base §4."""
+"""Virtual dyno using the reference physics model; fact base §4."""
 from __future__ import annotations

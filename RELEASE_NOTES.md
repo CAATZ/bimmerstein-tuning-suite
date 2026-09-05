@@ -1,17 +1,17 @@
-# BimmerStein Tuning Suite 0.1.0 Beta 12
+# BimmerStein Tuning Suite 0.1.0 Beta 13
 
 **ECU Calibration and Data Logging**
 
-Released 2026-08-01
+Prepared 2026-09-04
 
-Beta 12 hardens definition inheritance, table scaling, and ROM reload behavior across supported
-definition framings. It remains beta software intended for testing and feedback.
+Beta 13 corrects editor, logger, and file-handling defects, keeps CSV units consistent during
+recording, and extends image comparison to table axes. It remains beta software intended for
+testing and feedback.
 
 ## Windows packages
 
-- The **PyInstaller** build is available as a Windows installer and portable ZIP.
-- The **Nuitka** build is also available as a Windows installer and portable ZIP. The `Nuitka`
-  filename suffix identifies the build backend.
+- The standard build provides a Windows installer and portable ZIP.
+- The compiled build provides a second Windows installer and portable ZIP.
 - Both builds use the same source, version, legal notices, dependency-license inventory, bundled
   resources, and external-plugin layout.
 - Exact Python, backend, and dependency versions are recorded in separate build-environment files.
@@ -19,22 +19,17 @@ definition framings. It remains beta software intended for testing and feedback.
 
 ## Included changes
 
-- Corrected inherited RomRaider scaling fields when a derived definition supplies only a partial
-  `<scaling>` override. This fixes the inflated MS41.2/ID12 MAF values that prompted the audit.
-- Added fail-closed definition validation for unresolved or cyclic inheritance, unsupported storage
-  declarations, invalid dimensions, and table data that would fall outside the matched ROM.
-- Multi-byte table values are now read and written through each mapped byte address, including the
-  non-contiguous boundary produced by MS41 full-read address translation.
-- Paired Partial BIN and Full BIN sections filter duplicate tables by physical data footprint while
-  retaining genuinely unique full-image tables.
-- Map Studio snapshots include definition-owned scaling metadata, preventing an old conversion from
-  being reused after the matched definition changes.
-- **Reload ROM from Disk** and **F5** now reopen the BIN and reparse the configured definition files
-  in their current priority order.
-- Compatible open tables, expanded tree categories, 3D views, Map Studio, MAF Scaling, and comparison
-  references are preserved across reload. If the new priority definition lacks an open table, the
-  suite asks whether to cancel unchanged or close only the unavailable views and continue.
-- Force-load choices now come from the same freshly validated definition library used by reload.
+- Corrected multi-byte switch saves and table comparisons that could report unequal tables as equal.
+- **Compare Images** now detects X/Y axis value, length, and presence differences, including
+  static axes.
+- Channel units remain fixed during manual and switch-triggered CSV recording, including when a
+  logger profile is loaded. Unit selection becomes available again when recording stops.
+- Corrected logger ADC fallback and prevented empty-sample polling from running in a busy loop.
+- Preserved pending MAF transfer-function edits when another catalog entry is deleted.
+- Handled malformed settings, invalid numeric input, and dyno file errors without unexpected
+  application failures.
+- Removed unused functions, variables, test hooks, and obsolete comments while preserving the
+  existing workflows.
 
 ## Existing capabilities
 
@@ -42,10 +37,10 @@ definition framings. It remains beta software intended for testing and feedback.
   destinations, current-table or catalog sources, MS41/MS43/custom electrical models, and atomic
   application through the destination definition's real scaling and storage limits.
 - The **MAF Transfer Functions** manager provides editable 256-point records, default tube diameters,
-  RomRaider-compatible copy/paste, and local undo/redo.
+  compatible table copy/paste, and local undo/redo.
 
 - Full files can expose separate **Partial BIN** and **Full BIN** definition sections when paired
-  RomRaider definitions prove one consistent in-bounds mapping.
+  XML definitions prove one consistent in-bounds mapping.
 - Editing, undo, aliases, Save, Save As, comparison, table search, inspection, and reload preserve
   each section's address and endian rules while sharing one working BIN buffer.
 - Integrated Map Studio provides interpolation, extrapolation, repair, smoothing, local history,

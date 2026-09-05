@@ -63,7 +63,7 @@ class Table:
         if self.y_axis is not None:
             self.y_axis.set_revert_point(pending_write=pending_write)
 
-    # ---- Clipboard: RomRaider [TableND] tab-delimited format (golden format pinned by the tests) ----
+    # ---- Clipboard: [TableND] tab-delimited format (golden format pinned by the tests) ----
     def _header(self) -> str:
         return {"1D": "[Table1D]", "2D": "[Table2D]", "3D": "[Table3D]"}.get(self.definition.type, "[Table1D]")
 
@@ -236,15 +236,14 @@ def _read_cells(image, memory_model: MemoryModel, sa: int, count: int, storage_t
 def _physical_data_indices(definition: TableDef) -> list[int]:
     """Return logical row-major indices in their physical ROM storage order.
 
-    RomRaider applies ``flipy`` to the column coordinate and ``flipx`` to the
+    The definition dialect applies ``flipy`` to the column coordinate and ``flipx`` to the
     row coordinate before an optional X/Y swap. The counterintuitive attribute
     names are retained for byte-compatible populate/save behavior.
     """
     sx = definition.size_x or 1
     sy = definition.size_y or 1
     if definition.type != "3D":
-        count = sx if definition.type == "1D" else max(sx, sy)
-        return list(range(count))
+        return list(range(definition_data_cell_count(definition)))
 
     i_max = sx if definition.swap_xy else sy
     j_max = sy if definition.swap_xy else sx
@@ -277,7 +276,7 @@ def _write_cells(image: bytearray, memory_model: MemoryModel, sa: int, cells: li
         if not cell.needs_write():
             # Unedited cells are byte-identical to the image by construction (they were read
             # from it). Skipping them is a no-op in the common case, but is load-bearing when
-            # two tables alias the same storage bytes (e.g. RomRaider SS1v2 "MAF" and
+            # two tables alias the same storage bytes (e.g. SS1v2 "MAF" and
             # "MAF (1024 kg/hr Mode)" both cover 0x2AD6-0x2CD6): without this guard, whichever
             # aliased table flushes last would overwrite the other's edit with its own stale,
             # unedited copy of the shared bytes.

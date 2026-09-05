@@ -47,7 +47,7 @@ class _ReadBlock:
 def _memory_blocks(
     selected: Sequence[tuple[LoggerChannel, MemoryRead]], max_span: int = 120,
 ) -> list[_ReadBlock]:
-    """Coalesce nearby telemetry/working-RAM values like the proven Flasher reader."""
+    """Coalesce nearby telemetry/working-RAM values into bounded reads."""
     grouped: list[tuple[int, int, str, list[_BlockItem]]] = []
     for channel, read in sorted(selected, key=lambda pair: pair[1].address):
         cls = address_class(read.address)
@@ -172,7 +172,10 @@ class LoggerEngine:
             )
             use_batch = bool(telegram_selected) and requested_mode != "memory" \
                 and self._conn.supports_telegram and not batch_failure
-            memory_selected = selected
+            memory_selected = tuple(
+                pair for pair in selected
+                if address_class(pair[1].address) != "ADC-CHANNEL"
+            )
             if use_batch:
                 try:
                     slots = telegram_slots(
@@ -202,8 +205,6 @@ class LoggerEngine:
                         pair for pair in selected if not is_address_list_channel(pair[0])
                     )
                 except (CommsError, ValueError) as exc:
-                    if not self._is_current(generation):
-                        continue
                     values.clear()  # discard any earlier chunk; fallback must be one coherent plan
                     # Batch is an accelerator, never a reason to lose memory-readable channels.
                     # ADC mux selectors cannot be read with 0x06, so surface those explicitly in
@@ -213,6 +214,9 @@ class LoggerEngine:
                         if address_class(read.address) == "ADC-CHANNEL"
                     }
                     with self._state_lock:
+                        if generation != self._selection_generation:
+                            continue
+                        self._selected = memory_selected
                         self._batch_failure = str(exc)
                         self._batch_signature = None
                         prior = self._selection_report
@@ -226,11 +230,6 @@ class LoggerEngine:
                             tuple(cid for cid in prior.selected if cid not in adc_ids),
                             unavailable,
                         )
-                    memory_selected = tuple(
-                        pair for pair in selected
-                        if address_class(pair[1].address) != "ADC-CHANNEL"
-                    )
-
             blocks = _memory_blocks(memory_selected)
             payloads = self._conn.read_memory([block.read for block in blocks]) if blocks else []
             if not self._is_current(generation):
