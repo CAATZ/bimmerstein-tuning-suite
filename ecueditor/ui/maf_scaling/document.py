@@ -587,23 +587,6 @@ class MafScalingDocument(QWidget):
                 "The destination table changed after this preview was generated. Reload before applying."
             )
 
-    def handle_rom_reloaded(self) -> None:
-        self._mode_table = self.rom.tables.get("MAF Mode - 2048 kg/hr")
-        self.open_mode_button.setVisible(self._mode_table is not None)
-        sx, sy = self.table.shape()
-        units = self.table.cells[0].scale.units or "scaled units"
-        self.destination_label.setText(
-            f"{self.table.name} · {sx} × {sy} · {units}"
-        )
-        if self.preview is None:
-            self._fingerprint = fingerprint_table(self.table)
-            self._mode_fingerprint = self._current_mode_fingerprint()
-            self._stale = False
-            self._refresh_mode_status()
-            self._refresh_source_table()
-            return
-        self.refresh_stale_state()
-
     def refresh_dependency_state(self) -> None:
         self.refresh_stale_state()
 

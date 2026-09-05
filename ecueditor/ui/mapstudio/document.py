@@ -2212,36 +2212,6 @@ class MapStudioDocument(QWidget):
             self.status_chip.set_kind(kind)
             self._status_before_stale = None
 
-    def handle_rom_reloaded(self) -> None:
-        """Reconcile this snapshot workspace after its owning ROM reloads from disk.
-
-        Clean Studio documents can safely adopt the new opening table immediately.  Local Source
-        edits or a generated Result are preserved verbatim and merely become stale when their
-        opening-table fingerprint no longer matches, so disk reload never destroys Studio work.
-        """
-        sx, sy = self.table.shape()
-        self.dimension_chip.setText(
-            f"{sx} × {sy} MAP" if sy > 1 else f"{sx} POINT CURVE"
-        )
-        if self.has_local_changes():
-            self.refresh_stale_state()
-            return
-
-        selection = None
-        if self.source_region is not None:
-            sx, _sy = self.table.shape()
-            if self.snapshot.kind == "curve":
-                start, stop = self._curve_source_region()
-                selection = [(offset % sx, offset // sx) for offset in range(start, stop + 1)]
-            else:
-                row0, row1, column0, column1 = self._map_source_region()
-                selection = [
-                    (column, row)
-                    for row in range(row0, row1 + 1)
-                    for column in range(column0, column1 + 1)
-                ]
-        self._load_snapshot(selection)
-
     def request_apply(self) -> None:
         self.refresh_stale_state()
         if self._stale:

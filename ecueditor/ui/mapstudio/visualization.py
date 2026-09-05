@@ -15,6 +15,7 @@ from ecueditor.core.mapstudio import (
     collapse_duplicate_map,
 )
 from ecueditor.ui.design.theme_manager import current_theme
+from ecueditor.ui.editor.plot_cache import SelectionAxesCache
 from ecueditor.ui.editor.surface3d import (
     SURFACE_DEFAULT_BOX_ASPECT,
     SURFACE_DEFAULT_CAMERA,
@@ -122,6 +123,8 @@ class CurveReviewDialog(QDialog):
         self._table = table
         self._current_column = max(0, table.currentColumn()) if table is not None else -1
         self._live_updates_connected = False
+        self._table_sync_pending = False
+        self._plot_pending = False
         self._redraw_timer = QTimer(self)
         self._redraw_timer.setSingleShot(True)
         self._redraw_timer.setInterval(0)
@@ -154,13 +157,20 @@ class CurveReviewDialog(QDialog):
 
     @Slot()
     def _queue_table_sync(self) -> None:
-        if self._live_updates_connected and not self._redraw_timer.isActive():
+        if not self._live_updates_connected:
+            return
+        self._table_sync_pending = True
+        if self.isVisible() and not self._redraw_timer.isActive():
             self._redraw_timer.start()
 
     @Slot()
     def _synchronize_from_table(self) -> None:
         if not self._live_updates_connected or self._table is None:
             return
+        if not self.isVisible():
+            self._table_sync_pending = True
+            return
+        self._table_sync_pending = False
         try:
             values = np.asarray(self._table.values(), dtype=float).reshape(-1)
             x = self._table.x_values()
@@ -203,6 +213,10 @@ class CurveReviewDialog(QDialog):
                 pass
 
     def _draw(self) -> None:
+        if self.axes.lines and not self.isVisible():
+            self._plot_pending = True
+            return
+        self._plot_pending = False
         theme = current_theme()
         self.figure.set_facecolor(theme.bg)
         self.axes.clear()
@@ -248,6 +262,16 @@ class CurveReviewDialog(QDialog):
             loc="left",
             color=theme.text,
         )
+        if self.isVisible():
+            self.canvas.draw_idle()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._table_sync_pending:
+            self._redraw_timer.stop()
+            self._synchronize_from_table()
+        elif self._plot_pending:
+            self._draw()
         self.canvas.draw_idle()
 
 
@@ -292,6 +316,11 @@ class MapReviewDialog(QDialog):
         self._surface_real: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
         self._surface_positions: tuple[np.ndarray, np.ndarray] | None = None
         self.surface_item = None
+        self._initializing = True
+        self._table_sync_pending = False
+        self._surface_pending: tuple[bool, tuple[float, float] | None] | None = None
+        self._surface_selection_pending = False
+        self._slices_pending = False
         self._redraw_timer = QTimer(self)
         self._redraw_timer.setSingleShot(True)
         self._redraw_timer.setInterval(0)
@@ -331,6 +360,7 @@ class MapReviewDialog(QDialog):
             roll=SURFACE_DEFAULT_CAMERA[2],
         )
         self._orbit_controller = CoalescedOrbitController(self.canvas)
+        self._selection_cache = SelectionAxesCache(self.canvas, self.surface_axes)
         self._orbit_controller.bind_axes(self.surface_axes)
         surface_layout.addWidget(self.canvas, 1)
         self.surface_footer = SurfaceSelectionFooter("", surface_page)
@@ -379,6 +409,43 @@ class MapReviewDialog(QDialog):
             -1,
             -1,
         )
+        self._initializing = False
+        self.tabs.currentChanged.connect(self._flush_visible_plot)
+
+    def _plot_visible(self, index: int) -> bool:
+        return self.isVisible() and self.tabs.currentIndex() == index
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._flush_visible_plot()
+
+    def _flush_visible_plot(self, *_args) -> None:
+        if not self.isVisible() or not self._live_updates_connected:
+            return
+        if self._table_sync_pending:
+            self._redraw_timer.stop()
+            self._synchronize_from_table()
+            return
+        row = int(self._collapsed.y_inverse[self._current_row])
+        column = int(self._collapsed.x_inverse[self._current_column])
+        if self._plot_visible(0):
+            if self._surface_pending is not None:
+                preserve_limits, previous_z_range = self._surface_pending
+                self._draw_surface(
+                    preserve_limits=preserve_limits, previous_z_range=previous_z_range,
+                )
+            if self._surface_selection_pending:
+                self._draw_surface_selection(row, column)
+            self.canvas.draw_idle()
+        else:
+            if self._slices_pending:
+                self._draw_slices(row, column)
+            self.slices_canvas.draw_idle()
+
+    def hideEvent(self, event) -> None:
+        self._orbit_controller.end()
+        self._selection_cache.invalidate()
+        super().hideEvent(event)
 
     @Slot(int)
     def _disconnect_live_updates(self, _result: int) -> None:
@@ -387,6 +454,7 @@ class MapReviewDialog(QDialog):
             return
         self._live_updates_connected = False
         self._redraw_timer.stop()
+        self._selection_cache.invalidate()
         self._orbit_controller.end()
         try:
             self._table.currentCellChanged.disconnect(self._selection_changed)
@@ -438,7 +506,8 @@ class MapReviewDialog(QDialog):
         display_row = int(self._collapsed.y_inverse[self._current_row])
         display_column = int(self._collapsed.x_inverse[self._current_column])
         self._draw_surface_selection(display_row, display_column)
-        self.canvas.draw_idle()
+        if self._plot_visible(0):
+            self.canvas.draw_idle()
 
     def reset_view(self) -> None:
         self._orbit_controller.end()
@@ -456,7 +525,8 @@ class MapReviewDialog(QDialog):
                 self._default_axes_position,
                 which="both",
             )
-        self.canvas.draw_idle()
+        if self._plot_visible(0):
+            self.canvas.draw_idle()
 
     @Slot(bool)
     def _set_flip_x(self, enabled: bool) -> None:
@@ -474,13 +544,20 @@ class MapReviewDialog(QDialog):
 
     @Slot()
     def _queue_table_sync(self) -> None:
-        if self._live_updates_connected and not self._redraw_timer.isActive():
+        if not self._live_updates_connected:
+            return
+        self._table_sync_pending = True
+        if self.isVisible() and not self._redraw_timer.isActive():
             self._redraw_timer.start()
 
     @Slot()
     def _synchronize_from_table(self) -> None:
         if not self._live_updates_connected:
             return
+        if not self.isVisible():
+            self._table_sync_pending = True
+            return
+        self._table_sync_pending = False
         previous_z_range = self._map.value_range
         try:
             values = np.asarray(self._table.values(), dtype=float)
@@ -536,10 +613,16 @@ class MapReviewDialog(QDialog):
         self.slice_selection_label.setText(
             f"Cell {source_column + 1}, {source_row + 1}   ·   {selection_text}"
         )
-        self.slices_canvas.draw_idle()
-        self.canvas.draw_idle()
+        if self._plot_visible(1):
+            self.slices_canvas.draw_idle()
+        if self._plot_visible(0):
+            self.canvas.draw_idle()
 
     def _draw_slices(self, row: int, column: int) -> None:
+        if not self._initializing and not self._plot_visible(1):
+            self._slices_pending = True
+            return
+        self._slices_pending = False
         theme = current_theme()
         self.slices_figure.set_facecolor(theme.bg)
 
@@ -621,6 +704,17 @@ class MapReviewDialog(QDialog):
     ) -> None:
         from matplotlib.colors import Normalize, to_rgba
 
+        if self._surface_pending is not None:
+            pending_preserve, pending_range = self._surface_pending
+            preserve_limits = preserve_limits and pending_preserve
+            if pending_range is not None:
+                previous_z_range = pending_range
+        if not self._initializing and not self._plot_visible(0):
+            self._surface_pending = (preserve_limits, previous_z_range)
+            self._surface_selection_pending = True
+            return
+        self._surface_pending = None
+        self._selection_cache.invalidate()
         had_surface = self.surface_item is not None
         self._orbit_controller.end()
         camera = (self.surface_axes.elev, self.surface_axes.azim)
@@ -758,6 +852,10 @@ class MapReviewDialog(QDialog):
                 self.surface_axes.set_position(axes_position, which="both")
 
     def _draw_surface_selection(self, row: int, column: int) -> None:
+        if not self._initializing and not self._plot_visible(0):
+            self._surface_selection_pending = True
+            return
+        self._surface_selection_pending = False
         if self._surface_selection is not None:
             self._surface_selection.remove()
         if self._surface_real is None or self._surface_positions is None:
@@ -783,3 +881,5 @@ class MapReviewDialog(QDialog):
             s=36,
             depthshade=False,
         )
+        if self._plot_visible(0):
+            self._selection_cache.request_draw(self._surface_selection)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ecueditor.core.maf_eligibility import is_manual_maf_candidate
 from ecueditor.core.mapstudio import QuantizedTableProposal, quantize_table_proposal
 from ecueditor.core.rom.table import Table
 
@@ -31,18 +32,6 @@ class MafPreview:
     floored_count: int
     destination_min: float
     destination_max: float
-
-
-def is_manual_maf_candidate(table: Table) -> bool:
-    """Return whether the current table can safely receive a 256-point curve."""
-
-    table_type = table.definition.type.casefold()
-    return (
-        len(table.cells) == 256
-        and table.definition.storage_address is not None
-        and not bool(getattr(table.definition, "locked", False))
-        and "switch" not in table_type
-    )
 
 
 def is_known_maf_destination(table: Table) -> bool:

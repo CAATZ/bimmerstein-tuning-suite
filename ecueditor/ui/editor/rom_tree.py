@@ -75,16 +75,10 @@ class RomTreePanel(QWidget):
         self._expanded = {k: v for k, v in self._expanded.items() if k[0] != rid}
 
     def replace_rom(self, current: RomImage, replacement: RomImage) -> None:
-        """Replace one open ROM while retaining its section/category expansion state."""
+        """Replace one reloaded ROM with the expansion state of a freshly opened BIN."""
         index = self._roms.index(current)
         self._capture_expanded_state()
         current_id = id(current)
-        replacement_id = id(replacement)
-        expanded = {
-            (replacement_id, *key[1:]): value
-            for key, value in self._expanded.items()
-            if key[0] == current_id
-        }
         self._roms[index] = replacement
         self._dirty = {key for key in self._dirty if key[0] != current_id}
         self._failed.discard(current_id)
@@ -93,7 +87,6 @@ class RomTreePanel(QWidget):
             for key, value in self._expanded.items()
             if key[0] != current_id
         }
-        self._expanded.update(expanded)
         self.refresh_rom_status(replacement)
         self.tree.clear()
         self._rebuild()
@@ -161,6 +154,7 @@ class RomTreePanel(QWidget):
             if root is None:
                 continue
             rom = cast(RomImage, root.data(0, _ROM_ROLE))
+            self._expanded[(id(rom),)] = root.isExpanded()
             for c in range(root.childCount()):
                 child = root.child(c)
                 if child is None:
@@ -195,7 +189,8 @@ class RomTreePanel(QWidget):
                 root.setIcon(0, icon("warning"))
             else:
                 root.setIcon(0, icon("rom"))
-            self.tree.addTopLevelItem(root); root.setExpanded(True)
+            self.tree.addTopLevelItem(root)
+            root.setExpanded(self._expanded.get((id(rom),), True))
             multi_section = len(rom.sections) > 1
             for section in rom.sections:
                 section_parent = root
@@ -203,10 +198,10 @@ class RomTreePanel(QWidget):
                     section_parent = QTreeWidgetItem([section.label])
                     section_parent.setData(0, _ROM_ROLE, rom)
                     section_parent.setData(0, _SECTION_ROLE, section.key)
+                    root.addChild(section_parent)
                     section_parent.setExpanded(
                         self._expanded.get((id(rom), section.key), True)
                     )
-                    root.addChild(section_parent)
 
                 cats: dict[str, QTreeWidgetItem] = {}
                 for name, tdef in rom.section_definitions(section.key).items():

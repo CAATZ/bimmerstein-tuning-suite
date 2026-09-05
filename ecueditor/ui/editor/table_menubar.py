@@ -71,7 +71,7 @@ class TableMenuBar(QWidget):
         self.action_map_studio.setEnabled(
             len(table.cells) > 1 and table.definition.type not in {"Switch", "Bitwise"}
         )
-        from ecueditor.core.maf_scaling import is_manual_maf_candidate
+        from ecueditor.core.maf_eligibility import is_manual_maf_candidate
 
         self.action_maf_scaling.setEnabled(is_manual_maf_candidate(table))
 

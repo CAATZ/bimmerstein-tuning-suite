@@ -451,8 +451,6 @@ class ArrayTableWidget(QTableWidget):
         self.horizontalHeader().setMinimumSectionSize(28)
         self.verticalHeader().setMinimumSectionSize(14)
         self.itemChanged.connect(self._on_item_changed)
-        self.selectionModel().selectionChanged.connect(lambda *_args: self.viewport().update())
-        self.selectionModel().currentChanged.connect(lambda *_args: self.viewport().update())
 
         app = QApplication.instance()
         manager = app.property("ecueditor_theme_manager") if app is not None else None
@@ -1217,13 +1215,14 @@ class ArrayTableWidget(QTableWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             self._selection_drag_active = True
         super().mousePressEvent(event)
-        self.viewport().update()
+        # Qt repaints changed selections; the drag fill also changes unchanged selected cells.
+        self.viewport().update(self.visualRegionForSelection(self.selectionModel().selection()))
 
     def mouseReleaseEvent(self, event) -> None:
         super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton:
             self._selection_drag_active = False
-        self.viewport().update()
+        self.viewport().update(self.visualRegionForSelection(self.selectionModel().selection()))
 
     def _selected_coordinates(self, edited_index=None) -> list[tuple[int, int]]:
         selected = sorted({(index.row(), index.column()) for index in self.selectedIndexes()})

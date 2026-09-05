@@ -12,6 +12,7 @@ from ecueditor.ui.design.colormaps import COLORMAPS
 from ecueditor.ui.design.fonts import numeric_font
 from ecueditor.ui.design.icons import icon
 from ecueditor.ui.editor.frames.header import FrameHeader
+from ecueditor.ui.editor.plot_cache import SelectionAxesCache
 
 SURFACE_DEFAULT_CAMERA = (25.0, -125.0, 0.0)
 SURFACE_DEFAULT_VIEW_SCALE = 1.0 / 0.88
@@ -191,7 +192,7 @@ class OrbitAccumulator:
 
 
 class CoalescedOrbitController:
-    """Frame-limit 3D navigation so mouse input cannot build a redraw backlog."""
+    """Coalesce 3D navigation into one pending frame per input burst."""
 
     def __init__(self, canvas) -> None:
         self.canvas = canvas
@@ -200,9 +201,11 @@ class CoalescedOrbitController:
         self._dragging = False
         self._drag_mode = "orbit"
         self._pending_position: tuple[float, float] | None = None
+        self._static_axes_caches: list[Any] = []
+        self._text_layout_cache: Any | None = None
         self._timer = QTimer(canvas)
-        self._timer.setInterval(16)
-        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(0)
+        self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.flush)
         self._callback_ids: tuple[int, ...] = (
             canvas.mpl_connect("button_press_event", self._on_press),
@@ -241,16 +244,25 @@ class CoalescedOrbitController:
     def begin(self, x: float, y: float, *, mode: str = "orbit") -> None:
         if self.axes is None:
             return
+        self.end()
+        from ecueditor.ui.editor.plot_cache import StaticAxesCache, TextLayoutCache
+
+        self._static_axes_caches = [
+            StaticAxesCache(axis) for axis in self.canvas.figure.axes
+            if axis is not self.axes
+        ]
+        self._text_layout_cache = TextLayoutCache(self.canvas.get_renderer())
         self.orbit.start(x, y)
         self._drag_mode = "pan" if mode == "pan" else "orbit"
         self._pending_position = None
         self._dragging = True
-        self._timer.start()
 
     def queue(self, x: float, y: float) -> None:
         if self._dragging:
             self._pending_position = (x, y)
             self.orbit.queue(x, y)
+            if not self._timer.isActive():
+                self._timer.start()
 
     def flush(self) -> None:
         if self.axes is None:
@@ -282,7 +294,7 @@ class CoalescedOrbitController:
                 azim=self.axes.azim - (dx / width) * 180.0,
                 roll=0.0,
             )
-        # A synchronous frame prevents Qt from accumulating deferred Matplotlib draws.
+        # Complete the full frame before returning to queued input.
         self.canvas.draw()
 
     def end(self) -> None:
@@ -291,6 +303,12 @@ class CoalescedOrbitController:
             self._timer.stop()
             return
         self.flush()
+        for cache in self._static_axes_caches:
+            cache.close()
+        self._static_axes_caches.clear()
+        if self._text_layout_cache is not None:
+            self._text_layout_cache.close()
+            self._text_layout_cache = None
         self._dragging = False
         self._pending_position = None
         self.orbit.stop()
@@ -393,6 +411,9 @@ class Surface3DView(QWidget):
         self._source_connections: list[Any] = []
         self._marker: Any | None = None
         self._highlighted: tuple[int, int] | None = None
+        self._highlight_pending = False
+        self._refresh_pending = False
+        self._selection_cache: SelectionAxesCache | None = None
         self._flip_x = False
         self._flip_y = False
         self.surface_item: Any | None = None
@@ -439,16 +460,6 @@ class Surface3DView(QWidget):
         self.flip_y_button.toggled.connect(self._set_flip_y)
         self._rebuild(reset_camera=True)
 
-    def rebind_table(self, table) -> None:
-        """Adopt a replacement table and refresh definition-owned header metadata."""
-        self._table = table
-        old_header = self.header
-        self.header = FrameHeader(table.definition)
-        layout = self.layout()
-        assert layout is not None
-        layout.replaceWidget(old_header, self.header)
-        old_header.deleteLater()
-
     def _style_axes(self) -> None:
         from matplotlib.colors import to_rgba
         from ecueditor.ui.design.theme_manager import current_theme
@@ -474,6 +485,10 @@ class Surface3DView(QWidget):
         axes.zaxis.label.set_color(theme.text)
 
     def _rebuild(self, *, reset_camera: bool = False) -> None:
+        if hasattr(self, "axes") and not self.isVisible():
+            self._refresh_pending = True
+            return
+        self._refresh_pending = False
         from matplotlib.colors import Normalize, to_rgba
         from matplotlib.cm import ScalarMappable
         from ecueditor.ui.design.theme_manager import current_theme
@@ -506,10 +521,13 @@ class Surface3DView(QWidget):
         self._real = (x, y, z)
         self._positions = (nx, ny)
 
+        if self._selection_cache is not None:
+            self._selection_cache.invalidate()
         self.figure.clear()
         theme = current_theme()
         self.figure.set_facecolor(theme.bg)
         self.axes = self.figure.add_subplot(111, projection="3d", computed_zorder=False)
+        self._selection_cache = SelectionAxesCache(self.canvas, self.axes)
         self._orbit_controller.bind_axes(self.axes)
         self.figure.subplots_adjust(left=0.045, right=0.89, bottom=0.14, top=0.975)
         self._style_axes()
@@ -583,7 +601,7 @@ class Surface3DView(QWidget):
             self.axes.set_position(old_view["position"], which="both")
 
         self._marker = None
-        self.canvas.draw_idle()
+        self._request_draw()
         if highlighted is not None:
             self.highlight_cell(*highlighted)
 
@@ -613,6 +631,8 @@ class Surface3DView(QWidget):
         """Release a live source without retaining a closing grid or its model."""
         if grid is not None and grid is not self._source_grid:
             return
+        if self._selection_cache is not None:
+            self._selection_cache.invalidate()
         for connection in self._source_connections:
             try:
                 QObject.disconnect(connection)
@@ -624,10 +644,13 @@ class Surface3DView(QWidget):
         self._source_selection_model = None
         self._refresh_timer.stop()
         self._highlighted = None
+        self._highlight_pending = False
         self._remove_marker(draw=False)
         self.value_label.setText("Select a cell in the table to inspect the surface")
 
     def _on_source_grid_destroyed(self, *_args) -> None:
+        if self._selection_cache is not None:
+            self._selection_cache.invalidate()
         self._source_connections = []
         self._source_grid = None
         self._source_model = None
@@ -649,7 +672,10 @@ class Surface3DView(QWidget):
 
     def queue_refresh(self) -> None:
         """Collapse any number of source notifications into one event-loop rebuild."""
-        if not self._tearing_down and not self._refresh_timer.isActive():
+        if self._tearing_down:
+            return
+        self._refresh_pending = True
+        if self.isVisible() and not self._refresh_timer.isActive():
             self._refresh_timer.start()
 
     def _flush_queued_refresh(self) -> None:
@@ -691,6 +717,27 @@ class Surface3DView(QWidget):
         self.teardown()
         super().closeEvent(event)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._tearing_down:
+            return
+        if self._refresh_pending:
+            self._refresh_timer.stop()
+            self._rebuild()
+        elif self._highlight_pending and self._highlighted is not None:
+            self.highlight_cell(*self._highlighted)
+        self._request_draw()
+
+    def hideEvent(self, event) -> None:
+        self._orbit_controller.end()
+        if self._selection_cache is not None:
+            self._selection_cache.invalidate()
+        super().hideEvent(event)
+
+    def _request_draw(self) -> None:
+        if self.isVisible() and not self._tearing_down:
+            self.canvas.draw_idle()
+
     def reset_view(self) -> None:
         self.axes.view_init(
             elev=SURFACE_DEFAULT_CAMERA[0],
@@ -703,7 +750,7 @@ class Surface3DView(QWidget):
             self.axes.set_zlim3d(*self._default_limits[2])
         if hasattr(self, "_default_axes_position"):
             self.axes.set_position(self._default_axes_position, which="both")
-        self.canvas.draw_idle()
+        self._request_draw()
 
     def _set_flip_x(self, enabled: bool) -> None:
         self._flip_x = enabled
@@ -714,12 +761,19 @@ class Surface3DView(QWidget):
         self._rebuild()
 
     def highlight_cell(self, x: int, y: int) -> None:
+        self._highlighted = (x, y)
+        if not self.isVisible() or self._refresh_pending:
+            self._highlight_pending = True
+            return
+        self._highlight_pending = False
         self._remove_marker(draw=False)
         nx, ny = self._positions
         real_x, real_y, real_z = self._real
         size_x, size_y = len(nx), len(ny)
         if not (0 <= x < size_x and 0 <= y < size_y):
             self._highlighted = None
+            if self._selection_cache is not None:
+                self._selection_cache.invalidate()
             return
         self._highlighted = (x, y)
         display_flip_x, display_flip_y = surface_display_flips(
@@ -752,10 +806,14 @@ class Surface3DView(QWidget):
             f"{x_name} {real_x[display_x]:g}   ·   {y_name} {real_y[display_y]:g}   ·   "
             f"Value {real_z[display_x, display_y]:g} {unit}".rstrip()
         )
-        self.canvas.draw_idle()
+        assert self._selection_cache is not None
+        self._selection_cache.request_draw(self._marker)
 
     def clear_highlight(self) -> None:
+        if self._selection_cache is not None:
+            self._selection_cache.invalidate()
         self._highlighted = None
+        self._highlight_pending = False
         self._remove_marker(draw=True)
         self.value_label.setText("Select a cell in the table to inspect the surface")
 
@@ -764,4 +822,4 @@ class Surface3DView(QWidget):
             self._marker.remove()
             self._marker = None
             if draw:
-                self.canvas.draw_idle()
+                self._request_draw()

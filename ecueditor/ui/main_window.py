@@ -71,7 +71,7 @@ class MainWindow(QMainWindow):
         self._enable3d_connection = None        # tracked 3D-action connection (H8: no bare disconnect)
         self._inspector_connection = None       # tracked selectionModel().currentChanged rebind
         self._selected_rom = None               # last explicit tree/document ROM selection
-        self._reloading_rom = False             # suppress edit routing during model reset on F5
+        self._reloading_rom = False             # suppress edit routing during F5 reload
         self._open_frames: dict[tuple[object, ...], Any] = {}
         self.setWindowTitle(PRODUCT_NAME)
         from ecueditor.ui.design.icons import icon
@@ -556,7 +556,7 @@ class MainWindow(QMainWindow):
         dirty = " ●" if rom.is_dirty() else ""
         self.setWindowTitle(f"{PRODUCT_NAME} — {label}{dirty}")
 
-    def _refresh_rom_views(self, rom: RomImage, *, after_reload: bool = False) -> None:
+    def _refresh_rom_views(self, rom: RomImage) -> None:
         # Repaint every open grid of the saved ROM: save()'s flush() re-syncs aliased tables and
         # moves the revert point, so stale pre-resync values / change borders must be cleared.
         for doc in self.documents.documents():
@@ -564,10 +564,6 @@ class MainWindow(QMainWindow):
                 continue
             grid = getattr(doc, "grid", None)
             if grid is not None:
-                if after_reload:
-                    grid.model().clear_undo_history()
-                    grid.clear_last_paste()
-                    grid.set_live_value(None)
                 grid.model().beginResetModel()
                 grid.model().endResetModel()
             elif hasattr(doc, "refresh"):
@@ -582,18 +578,6 @@ class MainWindow(QMainWindow):
                 self.documents.set_document_dirty(doc, table.is_changed())
                 # ...and the tree leaf's dirty dot to match (Task 15).
                 self.rom_tree.set_dirty(rom, table, table.is_changed())
-            if after_reload:
-                handle_reload = getattr(doc, "handle_rom_reloaded", None)
-                if callable(handle_reload):
-                    handle_reload()
-        if after_reload:
-            # Comparisons can target a table in another ROM. Reloading that reference
-            # bypasses the normal edit signal, so invalidate every dependent open model.
-            changed_tables = frozenset(rom.tables.values())
-            for doc in self.documents.documents():
-                grid = getattr(doc, "grid", None)
-                if grid is not None:
-                    grid.model().refresh_compare_reference(changed_tables)
 
     def _retitle_rom_documents(self, rom: RomImage) -> None:
         """Keep every open document title in sync after a successful Save As."""
@@ -758,146 +742,27 @@ class MainWindow(QMainWindow):
             for document in self.documents.documents()
             if getattr(document, "rom", None) is rom
         ]
-        from ecueditor.ui.editor.table_frame import TableDocument
-        from ecueditor.ui.editor.surface3d import Surface3DView
-        from ecueditor.ui.maf_scaling.document import MafScalingDocument
-        from ecueditor.ui.mapstudio.document import MapStudioDocument
-
-        active_document = self.documents.active_document()
-        target_was_selected = self._selected_rom is rom
-        open_tables: list[tuple[str, str, bool]] = []
-        utility_documents: list[tuple[Any, str, str, str]] = []
-        other_documents: list[QWidget] = []
         try:
-            for document in rom_documents:
-                table = getattr(document, "table", None)
-                if table is None:
-                    other_documents.append(document)
-                    continue
-                section, name = rom.table_key(table)
-                if isinstance(document, TableDocument):
-                    open_tables.append(
-                        (section, name, document is active_document)
-                    )
-                elif isinstance(document, MapStudioDocument):
-                    utility_documents.append(
-                        (document, section, name, "mapstudio")
-                    )
-                elif isinstance(document, MafScalingDocument):
-                    utility_documents.append(
-                        (document, section, name, "maf_scaling")
-                    )
-                elif isinstance(document, Surface3DView):
-                    utility_documents.append((document, section, name, "3d"))
-                else:
-                    other_documents.append(document)
-        except (KeyError, ValueError) as exc:
+            # Resolve the complete replacement before closing any part of the current session.
+            replacement.checksum_report()
+            for section in replacement.sections:
+                replacement.section_definitions(section.key)
+            _ = replacement.tables
+        except Exception as exc:
             QMessageBox.critical(
                 self,
                 "Reload failed",
-                f"Could not identify an open table while reloading {path}:\n{exc}\n\n"
+                f"Could not reload {path}:\n{exc}\n\n"
                 "The open ROM and any unsaved changes were left untouched.",
             )
             return
         if any(
             not self.documents.can_close_document(document)
-            for document in other_documents
+            for document in rom_documents
         ):
             return
 
-        replacement_keys = {
-            (section, name)
-            for section, name, _was_active in open_tables
-        }
-        replacement_keys.update(
-            (section, name)
-            for _document, section, name, _qualifier in utility_documents
-        )
-        replacement_tables: dict[tuple[str, str], Any] = {}
-        unavailable_keys: set[tuple[str, str]] = set()
-        try:
-            # Materialize every lazy definition/table path used by the rebuilt tree before
-            # closing a single document. A bad replacement must leave the current session whole.
-            replacement.checksum_report()
-            for section in replacement.sections:
-                replacement.section_definitions(section.key)
-            _ = replacement.tables
-            for key in replacement_keys:
-                try:
-                    replacement_tables[key] = replacement.table(
-                        key[1], section=key[0]
-                    )
-                except KeyError:
-                    unavailable_keys.add(key)
-            from ecueditor.core.maf_scaling import is_manual_maf_candidate
-            from ecueditor.core.mapstudio import snapshot_table
-            from ecueditor.core.rom.table import Table3D
-
-            for document, section, name, _qualifier in utility_documents:
-                table = replacement_tables.get((section, name))
-                if table is None:
-                    continue
-                if isinstance(document, MapStudioDocument):
-                    snapshot = snapshot_table(table)
-                    if snapshot.kind != document.snapshot.kind:
-                        raise ValueError(
-                            f"{name!r} changed between curve and map definitions"
-                        )
-                    snapshot.as_map() if snapshot.kind == "map" else snapshot.as_curve()
-                elif isinstance(document, MafScalingDocument) and \
-                        not is_manual_maf_candidate(table):
-                    raise ValueError(
-                        f"{name!r} is no longer a writable 256-cell MAF table"
-                    )
-                elif isinstance(document, Surface3DView) and \
-                        not isinstance(table, Table3D):
-                    raise ValueError(f"{name!r} is no longer a 3D table")
-        except Exception as exc:
-            QMessageBox.critical(
-                self,
-                "Reload failed",
-                f"Could not preserve the open table session while reloading {path}:\n"
-                f"{exc}\n\nThe open ROM and any unsaved changes were left untouched.",
-            )
-            return
-
-        unavailable_utility_documents = [
-            document
-            for document, section, name, _qualifier in utility_documents
-            if (section, name) in unavailable_keys
-        ]
-        unavailable_names = sorted({
-            name
-            for section, name, _was_active in open_tables
-            if (section, name) in unavailable_keys
-        } | {
-            name
-            for _document, section, name, _qualifier in utility_documents
-            if (section, name) in unavailable_keys
-        })
-        unavailable_view_count = sum(
-            (section, name) in unavailable_keys
-            for section, name, _was_active in open_tables
-        ) + len(unavailable_utility_documents)
-        if unavailable_view_count:
-            details = "\n".join(f"  • {name}" for name in unavailable_names)
-            noun = "view" if unavailable_view_count == 1 else "views"
-            answer = QMessageBox.question(
-                self,
-                "Reload with unavailable views?",
-                "The newly selected definition does not contain these open tables:\n\n"
-                f"{details}\n\nReload and close {unavailable_view_count} unavailable {noun}?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-            if any(
-                not self.documents.can_close_document(document)
-                for document in unavailable_utility_documents
-            ):
-                return
-
+        active_document = self.documents.active_document()
         compare_references: list[tuple[Any, str, str]] = []
         for document in self.documents.documents():
             if document in rom_documents:
@@ -917,50 +782,10 @@ class MainWindow(QMainWindow):
 
         self._reloading_rom = True
         try:
-            for document in [
-                *(
-                    document
-                    for document in rom_documents
-                    if isinstance(document, TableDocument)
-                ),
-                *other_documents,
-                *unavailable_utility_documents,
-            ]:
+            for document in rom_documents:
                 self.documents.close_document(document, force=True)
 
-            for frame_key in [
-                frame_key
-                for frame_key in self._open_frames
-                if frame_key[0] == id(rom)
-            ]:
-                del self._open_frames[frame_key]
-            for document, section, name, qualifier in utility_documents:
-                table = replacement_tables.get((section, name))
-                if table is None:
-                    continue
-                document.rom = replacement
-                document.table = table
-                if isinstance(document, Surface3DView):
-                    document.rebind_table(table)
-                self._open_frames[
-                    self._table_frame_key(replacement, table, qualifier)
-                ] = document
-
             self.rom_tree.replace_rom(rom, replacement)
-
-            active_replacement: QWidget | None = None
-            for section, name, was_active in open_tables:
-                table = replacement_tables.get((section, name))
-                if table is None:
-                    continue
-                self.open_table(replacement, table)
-                reopened_document = self._open_frames.get(
-                    self._table_frame_key(replacement, table)
-                )
-                if was_active:
-                    active_replacement = reopened_document
-            if active_replacement is not None:
-                self.documents.set_active_document(active_replacement)
 
             for model, section, name in compare_references:
                 try:
@@ -970,15 +795,9 @@ class MainWindow(QMainWindow):
                 except KeyError:
                     model.compare_off()
 
-            self._refresh_rom_views(replacement, after_reload=True)
-            self._retitle_rom_documents(replacement)
-
             if active_document in self.documents.documents():
                 self.documents.set_active_document(active_document)
-            elif active_replacement is not None:
-                self.documents.set_active_document(active_replacement)
-            if target_was_selected:
-                self._on_rom_selected(replacement)
+            self._on_rom_selected(replacement)
         finally:
             self._reloading_rom = False
 
@@ -991,9 +810,6 @@ class MainWindow(QMainWindow):
         message = f"Reloaded {label} from disk"
         if skipped:
             message += f"; {skipped} definition file(s) could not be loaded"
-        if unavailable_view_count:
-            noun = "view" if unavailable_view_count == 1 else "views"
-            message += f"; closed {unavailable_view_count} unavailable {noun}"
         self.statusBar().showMessage(message, 8000)
 
     def _on_open_action(self) -> None:

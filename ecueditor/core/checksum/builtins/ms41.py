@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Includes code adapted from MS41 Projects/Flasher under the MIT License.
 # Copyright (c) 2026 CAATZ
-# Modified for BimmerStein Tuning Suite on 2026-07-13; see THIRD_PARTY_NOTICES.md.
+# Modified for BimmerStein Tuning Suite on 2026-09-05; see THIRD_PARTY_NOTICES.md.
 
 from __future__ import annotations
 from ecueditor.core.plugins.registry import register
@@ -12,10 +12,9 @@ from ecueditor.core.errors import ChecksumError
 # Ported verbatim from the MS41 checksum reference — DO NOT
 # modify the algorithm. Original module docstring, preserved here for context:
 #
-# checksum.py — BMW MS41.0/.1/.2 ROM checksum verification and correction.
+# checksum.py — BMW MS41.0/.1/.2/.3 ROM checksum verification and correction.
 #
-# The full algorithm was reverse-engineered with the help of the Siemens_MS41_Checksum
-# project and the pyms41 project, and VERIFIED byte-for-byte against real dumps:
+# The full algorithm was reverse-engineered and VERIFIED byte-for-byte against real dumps:
 # a stock MS41.1 323i plus three independent ID-60 (MS41.1) DME reads, two of them
 # tuned.  All checksums match on every ID-60 image.
 #
@@ -48,8 +47,8 @@ from ecueditor.core.errors import ChecksumError
 # Separately, a checksum-ENABLE switch byte exists at file 0x605C
 # (0x30 = ECU verifies at boot / stock, 0xFF = verification disabled).
 #
-# MS41.3 uses a different program/cal layout — this module verifies/corrects it on
-# a best-effort basis and flags when results look inconsistent.
+# The same boot, program and calibration correction policy applies to every
+# supported MS41 variant. The verification switch remains independent image state.
 # ─────────────────────────────────────────────────────────────────────────────
 
 import struct
@@ -191,11 +190,9 @@ def correct_checksums(data: bytearray, correct_program: bool = True
     Recompute and write MS41 checksums.  256 KB ROM: boot + calibration + program.
     24 KB partial: calibration table only (the only checksums in the partial).
 
-    The CALIBRATION-table algorithm is verified for MS41.0/.1/.2 AND MS41.3 (a
-    checksum-corrected MS41.3 partial reads 16/16 with it).  The BOOT-sector CRC is
-    also verified across variants.  The PROGRAM checksum is only verified for
-    MS41.0/.1/.2; pass correct_program=False (e.g. for an MS41.3 full ROM, whose
-    program-checksum layout is not yet confirmed) to leave it untouched.
+    Full images use the same boot, program and calibration correction policy for
+    MS41.0/.1/.2/.3. Pass correct_program=False only to explicitly leave the program
+    checksum untouched. Correction never changes the verification switch.
 
     Returns (corrected_copy, details).  Only checksum storage bytes are written.
     """
@@ -250,8 +247,6 @@ def checksum_state(data: bytearray) -> str:
 class MS41Checksum:
     name = "ms41"
     def __init__(self, *, correct_program: bool = True) -> None:
-        # correct_program=False for MS41.3 full reads (program-checksum layout unverified — see the
-        # reference notes above). Boot + calibration checksums are corrected regardless.
         self._correct_program = correct_program
     def validate(self, data: bytes) -> tuple[bool, list[str]]:
         return verify_checksum(bytearray(data))
@@ -283,7 +278,7 @@ class MS41Checksum:
         boot = RegionStatus("Boot", "ok" if bc == bs else "mismatch",
                             f"stored 0x{bs:04X} / calc 0x{bc:04X}")
         if not self._correct_program:
-            prog = RegionStatus("Program", "n/a", "not corrected on MS41.3")
+            prog = RegionStatus("Program", "n/a", "program correction disabled")
         else:
             pc, ps = _prog_calc(d), _u16le(d, _PROG_STORE)
             prog = RegionStatus("Program", "ok" if pc == ps else "mismatch",

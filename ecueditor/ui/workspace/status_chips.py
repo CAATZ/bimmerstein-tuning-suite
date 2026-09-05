@@ -26,7 +26,7 @@ def _chip_for_region(r) -> Chip:
         text = f"{name} {r.detail} ✗" if r.name == "Calibration" else f"{name} ✗"
         kind = "danger"
     else:  # n/a
-        text = f"{name} n/a (MS41.3)" if "MS41.3" in r.detail else f"{name} n/a"
+        text = f"{name} n/a"
         kind = "neutral"
     chip = Chip(text, kind)
     chip.setToolTip(r.detail)

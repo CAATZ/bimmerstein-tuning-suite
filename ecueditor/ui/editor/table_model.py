@@ -135,21 +135,6 @@ class TableGridModel(QAbstractTableModel):
     ):
         if not index.isValid():
             return None
-        cell = self._cell(index)
-        real = self.current_scale.to_real(cell.raw)
-        if role == Qt.ItemDataRole.DisplayRole:
-            return self.current_scale.format_value(real)
-        if role == Qt.ItemDataRole.EditRole:
-            return real
-        if role == Qt.ItemDataRole.ToolTipRole and cell.is_changed():
-            original = self.current_scale.to_real(cell.original)
-            delta = real - original
-            direction = "Higher" if delta > 0 else "Lower"
-            return (
-                f"{direction} than revert point by {delta:+g} "
-                f"({self.current_scale.format_value(original)} → "
-                f"{self.current_scale.format_value(real)})"
-            )
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.ForegroundRole:
@@ -157,7 +142,28 @@ class TableGridModel(QAbstractTableModel):
             if bg is None:
                 return None
             return QColor(*text_color_for((bg.red(), bg.green(), bg.blue())))
-        return None
+        if role not in (
+            Qt.ItemDataRole.DisplayRole,
+            Qt.ItemDataRole.EditRole,
+            Qt.ItemDataRole.ToolTipRole,
+        ):
+            return None
+        cell = self._cell(index)
+        if role == Qt.ItemDataRole.ToolTipRole and not cell.is_changed():
+            return None
+        real = self.current_scale.to_real(cell.raw)
+        if role == Qt.ItemDataRole.DisplayRole:
+            return self.current_scale.format_value(real)
+        if role == Qt.ItemDataRole.EditRole:
+            return real
+        original = self.current_scale.to_real(cell.original)
+        delta = real - original
+        direction = "Higher" if delta > 0 else "Lower"
+        return (
+            f"{direction} than revert point by {delta:+g} "
+            f"({self.current_scale.format_value(original)} → "
+            f"{self.current_scale.format_value(real)})"
+        )
 
     def setData(
         self,

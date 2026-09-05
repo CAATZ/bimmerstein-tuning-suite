@@ -1,12 +1,14 @@
-# BimmerStein Tuning Suite 0.1.0 Beta 13
+# BimmerStein Tuning Suite 0.1.0 Beta 16
 
 **ECU Calibration and Data Logging**
 
-Prepared 2026-09-04
+Prepared 2026-09-05
 
-Beta 13 corrects editor, logger, and file-handling defects, keeps CSV units consistent during
-recording, and extends image comparison to table axes. It remains beta software intended for
-testing and feedback.
+Beta 16 restores the freshly opened tree layout after **Reload ROM from Disk** (**F5**): BIN and
+section headings are expanded, with categories collapsed. Saving an MS41.3 full read now corrects
+its program checksum together with boot and calibration checksums. The release retains the 3D
+responsiveness improvements, including smoother frame scheduling and reuse of unchanged glyph
+layout. This beta is intended for testing and feedback.
 
 ## Windows packages
 
@@ -19,17 +21,26 @@ testing and feedback.
 
 ## Included changes
 
-- Corrected multi-byte switch saves and table comparisons that could report unequal tables as equal.
-- **Compare Images** now detects X/Y axis value, length, and presence differences, including
-  static axes.
-- Channel units remain fixed during manual and switch-triggered CSV recording, including when a
-  logger profile is loaded. Unit selection becomes available again when recording stops.
-- Corrected logger ADC fallback and prevented empty-sample polling from running in a busy loop.
-- Preserved pending MAF transfer-function edits when another catalog entry is deleted.
-- Handled malformed settings, invalid numeric input, and dyno file errors without unexpected
-  application failures.
-- Removed unused functions, variables, test hooks, and obsolete comments while preserving the
-  existing workflows.
+- Reload rereads the complete selected BIN and configured definition files in their current
+  priority order.
+- Reload closes the selected BIN's tables, parameters, 3D views, Map Studio, and MAF Scaling
+  windows, then returns its tree to the opening state: BIN and section headings expanded,
+  categories collapsed. Other BIN workspaces remain open.
+- Saving an MS41.3 full read now corrects its program checksum along with boot and calibration
+  checksums, while preserving the verification switch. Partial BINs retain calibration-only correction.
+- Unsaved BIN edits and unapplied utility work still require confirmation. Cancelling or a reload
+  failure leaves the current session unchanged.
+- 3D navigation adjusts frame scheduling to the rendering work and keeps the latest pointer
+  position ready for the next frame.
+- Repeated plot text reuses unchanged glyph layout, while changes to text, fonts, display scale,
+  or the renderer use fresh layout.
+- Ordinary tables open without loading unrelated calculation modules for a toolbar check.
+- Cell selection repaints affected cells and avoids repeated conversion of unchanged values.
+- Hidden 3D views and inactive review plots defer drawing until they are displayed, then show
+  the latest data and selection.
+- 3D navigation reuses unchanged color-scale drawing while preserving the complete surface,
+  wireframe, labels, and camera controls.
+- Moving the selected cell reuses the unchanged 3D scene and redraws its selection marker.
 
 ## Existing capabilities
 

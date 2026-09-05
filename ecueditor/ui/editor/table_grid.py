@@ -493,8 +493,8 @@ class TableGridWidget(QTableView):
         self._paste_flash_timer = QTimer(self)
         self._paste_flash_timer.setSingleShot(True)
         self._paste_flash_timer.timeout.connect(self._finish_paste_flash)
-        self.selectionModel().selectionChanged.connect(self._selection_visual_changed)
-        self.selectionModel().currentChanged.connect(self._selection_visual_changed)
+        self.selectionModel().selectionChanged.connect(self._emit_selection_summary)
+        self.selectionModel().currentChanged.connect(self._emit_selection_summary)
         model.modelReset.connect(self._on_model_reset)
         model.dataChanged.connect(self._on_model_data_changed)
         model.headerDataChanged.connect(self._on_header_data_changed)
@@ -621,10 +621,6 @@ class TableGridWidget(QTableView):
     def _emit_selection_summary(self) -> None:
         self.selectionSummaryChanged.emit(self.selection_summary_text())
 
-    def _selection_visual_changed(self, *_args) -> None:
-        self.viewport().update()
-        self._emit_selection_summary()
-
     def _finish_paste_flash(self) -> None:
         self._paste_flash_active = False
         self.viewport().update()
@@ -633,13 +629,14 @@ class TableGridWidget(QTableView):
         if event.button() == Qt.MouseButton.LeftButton:
             self._selection_drag_active = True
         super().mousePressEvent(event)
-        self.viewport().update()
+        # Qt repaints changed selections; the drag fill also changes unchanged selected cells.
+        self.viewport().update(self.visualRegionForSelection(self.selectionModel().selection()))
 
     def mouseReleaseEvent(self, event) -> None:
         super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton:
             self._selection_drag_active = False
-        self.viewport().update()
+        self.viewport().update(self.visualRegionForSelection(self.selectionModel().selection()))
 
     def sizeHint(self) -> QSize:
         """Describe the complete table so its MDI window can open without needless scrolling."""

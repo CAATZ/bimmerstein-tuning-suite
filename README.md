@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b13"><strong>Beta 13 release</strong></a>
+  <a href="RELEASE_NOTES.md"><strong>Beta 16 release</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf">User Manual</a>
   &nbsp;&middot;&nbsp;
@@ -39,9 +39,9 @@ workflows.
 
 ## Beta release
 
-This release is **0.1.0 Beta 13** (`0.1.0b13`):
+This build is **0.1.0 Beta 16** (`0.1.0b16`):
 
-[BimmerStein Tuning Suite 0.1.0 Beta 13 release](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b13)
+[BimmerStein Tuning Suite 0.1.0 Beta 16 release](RELEASE_NOTES.md)
 
 The release provides:
 
@@ -69,8 +69,9 @@ may display an unknown-publisher warning.
 - Scale the current MAF table or a managed transfer function directly into a definition-backed
   256-cell table, with MS41, MS43, or custom electrical inputs, editable catalog defaults, and an
   explicit override for renamed MAF tables.
-- Reload a BIN using the current definition-file priority while preserving compatible open tables,
-  expanded categories, 3D views, Map Studio, and MAF Scaling workspaces.
+- Reload the selected BIN using the current definition-file priority, closing its windows and
+  resetting its tree to the freshly opened layout: BIN and sections expanded, categories collapsed.
+  Unsaved edits and unapplied utility work require confirmation. Other open BINs remain unchanged.
 - Inspect parameter descriptions, storage addresses, scaling, ranges, and related metadata.
 - Use deterministic content-sized table windows with compact or normal table density.
 - Poll and record DS2 live data through supported serial transports.

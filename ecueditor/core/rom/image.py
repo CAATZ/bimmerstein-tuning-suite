@@ -186,10 +186,9 @@ class RomImage:
             # save byte-for-byte. Applying MS41 correction to arbitrary image sizes is unsafe.
             self.checksum_manager = None
             return
-        # (2) Bind the MS41 manager for BOTH framings — it handles 256 KB (boot+program+cal) and
-        #     24 KB (cal table only) internally. For an MS41.3 full read, skip the unverified program CRC.
-        correct_program = not self._is_ms41_3_full_read()
-        self.checksum_manager = MS41Checksum(correct_program=correct_program)
+        # All MS41 variants use boot + program + calibration correction for full reads;
+        # the manager handles calibration-only partials internally.
+        self.checksum_manager = MS41Checksum()
 
     def _uses_native_ms41_checksum(self) -> bool:
         size = len(self.data)
@@ -201,13 +200,6 @@ class RomImage:
                 for section in self.sections
             )
         return False
-
-    def _is_ms41_3_full_read(self) -> bool:
-        # MS41.3 == the SS1v2 / SHINDE1 firmware family; only relevant for a 256 KB full read.
-        if self.memory_model.name != "ms41_fullread":
-            return False
-        rid = self.definition.romid
-        return (rid.ecuid or "").upper() == "SHINDE1" or rid.xmlid in {"SS1v2", "SS1v0"}
 
     def checksum_status(self) -> tuple[bool, list[str]]:
         manager = self.checksum_manager

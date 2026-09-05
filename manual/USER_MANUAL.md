@@ -2,14 +2,14 @@
 
 **ECU Calibration and Data Logging**
 
-Version 0.1.0 Beta 13
+Version 0.1.0 Beta 16
 Windows x64
 
 BimmerStein Tuning Suite is a desktop calibration editor and live-data logger. The current beta
 focuses on BMW MS41 while retaining an extensible definition and plugin architecture for other
 platforms.
 
-This manual describes the Beta 13 release. Screenshots use synthetic demonstration data and do not
+This manual describes the Beta 16 release. Screenshots use synthetic demonstration data and do not
 contain a production ROM or proprietary definition.
 
 <!-- pagebreak -->
@@ -35,12 +35,12 @@ working as designed.
 
 ### Beta scope
 
-Beta 13 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
+Beta 16 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
 ECU versions, interfaces, Windows systems, and display-scaling combinations still need validation.
 Check multi-byte logger channels carefully because a channel definition may need explicit byte
 order information.
 
-Not implemented in Beta 13: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
+Not implemented in Beta 16: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
 transports.
 
 <!-- pagebreak -->
@@ -49,12 +49,12 @@ transports.
 
 ### Windows installer
 
-1. Download either Beta 13 setup executable from the project release page. The `Nuitka` filename
+1. Download either Beta 16 setup executable from the project release page. The `Nuitka` filename
    suffix identifies the compiled build; both packages contain the same application and resources.
 2. Run the installer and choose the destination folder.
 3. Start **BimmerStein Tuning Suite** from the Start menu or desktop shortcut.
 
-The Beta 13 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
+The Beta 16 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
 that the filename and SHA-256 checksum match the release before continuing.
 
 ### Portable package
@@ -391,19 +391,19 @@ matching negative and positive limits; Percent mode expresses those limits as pe
 
 **Save** writes to the current file path. The editor warns about unsaved ROM changes when closing.
 
-Automatic checksum correction is currently native only for verified MS41 partial and full
-framings. A non-MS41 BIN is saved without automatic checksum correction unless its definition or an
+On **Save** or **Save As**, supported MS41 full reads, including MS41.3, receive boot, program,
+and calibration checksum correction. A 24 KB partial receives calibration checksum correction
+only. A non-MS41 BIN is saved without automatic checksum correction unless its definition or an
 installed plugin explicitly selects a compatible checksum manager. Verify those files with a
 family-specific external tool before flashing them elsewhere.
 
-**Reload ROM from Disk** or **F5** reparses the configured definition files in their current
-priority order, then reopens the selected ROM's source file. Unsaved ROM edits require confirmation
-because reload discards them and clears table undo history. Compatible open tables, expanded tree
-categories, 3D views, Map Studio, and MAF Scaling remain connected to the replacement ROM. If the
-new priority definition does not contain an open table, the suite asks whether to cancel unchanged
-or reload and close only the unavailable views. Local Map Studio or MAF work is protected from
-silent loss. A file with a different size, ROM identity, or memory framing is rejected and must be
-opened separately.
+**Reload ROM from Disk** or **F5** rereads the selected BIN and reparses configured definition files
+in their current priority order. Confirm discarding any unsaved BIN edits and unapplied Map Studio
+or MAF Scaling work before continuing. Reload clears undo history, closes all windows belonging
+to that BIN (tables, parameters, 3D views, Map Studio, and MAF Scaling). Its tree returns to the
+freshly opened layout: the BIN root and any **Partial BIN**/**Full BIN** sections are expanded,
+while categories are collapsed. Other open BINs retain their windows and expanded branches.
+Cancelling a prompt or a failed reload leaves the current session unchanged.
 
 <!-- pagebreak -->
 
@@ -601,7 +601,7 @@ files.
 
 - Project: [github.com/CAATZ/bimmerstein-tuning-suite](https://github.com/CAATZ/bimmerstein-tuning-suite)
 - Issues: [Report a bug or request a feature](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
-- Release notes: [Beta 13 release notes](../RELEASE_NOTES.md)
+- Release notes: [Beta 16 release notes](../RELEASE_NOTES.md)
 - Licensing: [GNU GPL and third-party notices](../THIRD_PARTY_NOTICES.md)
 
 Useful bug reports include the ECU or ROM version, Windows version, display-scaling percentage,
