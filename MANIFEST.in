@@ -5,6 +5,7 @@ include RELEASE_NOTES.md
 include THIRD_PARTY_NOTICES.md
 include pyproject.toml
 include MANIFEST.in
+include tuning-suite-capabilities.json
 
 recursive-include ecueditor *.py
 include manual/USER_MANUAL.md

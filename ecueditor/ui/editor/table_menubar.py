@@ -22,6 +22,7 @@ class TableMenuBar(QWidget):
 
     mapStudioRequested = Signal()
     mafScalingRequested = Signal()
+    importTableRequested = Signal()
 
     def __init__(self, grid: TableGridWidget, parent=None,
                  roms_provider: Callable[[], list] | None = None) -> None:
@@ -45,6 +46,9 @@ class TableMenuBar(QWidget):
             "Map Studio", self, shortcut=QKeySequence("Ctrl+Shift+M")
         )
         self.action_maf_scaling = QAction("MAF Scale", self)
+        self.action_import_table = QAction("Import Table…", self)
+        self.action_import_table.setToolTip("Preview and import values or axes from a donor BIN")
+        self.action_import_table.setIcon(icon("paste"))
         self.action_undo_sel.setToolTip("Undo Last Change (Ctrl+Z)")
         self.action_redo.setToolTip("Redo Last Change (Ctrl+Y)")
         self.action_undo_all.setToolTip("Undo All Changes (Ctrl+Shift+Z)")
@@ -68,6 +72,9 @@ class TableMenuBar(QWidget):
         self.action_map_studio.setIcon(icon("cube"))
         self.action_maf_scaling.setIcon(icon("logger"))
         table = grid.model().table
+        self.action_import_table.setEnabled(
+            not table.definition.locked and table.definition.type in {"1D", "2D", "3D"}
+        )
         self.action_map_studio.setEnabled(
             len(table.cells) > 1 and table.definition.type not in {"Switch", "Bitwise"}
         )
@@ -85,6 +92,7 @@ class TableMenuBar(QWidget):
         self.action_interpolate.triggered.connect(self._interpolate_selection)
         self.action_map_studio.triggered.connect(self.mapStudioRequested)
         self.action_maf_scaling.triggered.connect(self.mafScalingRequested)
+        self.action_import_table.triggered.connect(self.importTableRequested)
         grid.model().historyChanged.connect(self._sync_history_actions)
         self._sync_history_actions(grid.model().can_undo(), grid.model().can_redo())
 
@@ -144,6 +152,7 @@ class TableMenuBar(QWidget):
         chip(self.action_interpolate)
         chip(self.action_map_studio)
         chip(self.action_maf_scaling)
+        chip(self.action_import_table)
         sep()
 
         self._compare_btn = QToolButton(self)
@@ -226,7 +235,7 @@ class TableMenuBar(QWidget):
         out = [self.action_undo_sel, self.action_redo, self.action_undo_all,
                self.action_revert, self.action_copy_sel, self.action_copy_table,
                self.action_paste, self.action_interpolate, self.action_map_studio,
-               self.action_maf_scaling]
+               self.action_maf_scaling, self.action_import_table]
         out += [self.action_show_changes, self.action_compare_to, self.action_percent,
                 self.action_absolute, self.action_compare_off]
         return out

@@ -91,6 +91,7 @@ def nuitka_command(
     numeric_version = windows_numeric_version(version)
     copyright_text = f"Copyright (C) 2026 {PUBLISHER} and contributors"
     data_files = (
+        (ROOT / "tuning-suite-capabilities.json", "tuning-suite-capabilities.json"),
         (ROOT / "LICENSE", "LICENSE"),
         (ROOT / "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
         (ROOT / "RELEASE_NOTES.md", "RELEASE_NOTES.md"),

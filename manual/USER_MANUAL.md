@@ -2,14 +2,14 @@
 
 **ECU Calibration and Data Logging**
 
-Version 0.1.0 Beta 16
+Version 0.1.0 Beta 17
 Windows x64
 
 BimmerStein Tuning Suite is a desktop calibration editor and live-data logger. The current beta
 focuses on BMW MS41 while retaining an extensible definition and plugin architecture for other
 platforms.
 
-This manual describes the Beta 16 release. Screenshots use synthetic demonstration data and do not
+This manual describes the Beta 17 release. Screenshots use synthetic demonstration data and do not
 contain a production ROM or proprietary definition.
 
 <!-- pagebreak -->
@@ -35,12 +35,12 @@ working as designed.
 
 ### Beta scope
 
-Beta 16 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
+Beta 17 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
 ECU versions, interfaces, Windows systems, and display-scaling combinations still need validation.
 Check multi-byte logger channels carefully because a channel definition may need explicit byte
 order information.
 
-Not implemented in Beta 16: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
+Not implemented in Beta 17: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
 transports.
 
 <!-- pagebreak -->
@@ -49,12 +49,12 @@ transports.
 
 ### Windows installer
 
-1. Download either Beta 16 setup executable from the project release page. The `Nuitka` filename
+1. Download the Beta 17 setup executable for your Windows version from the project release page. The `Nuitka` filename
    suffix identifies the compiled build; both packages contain the same application and resources.
 2. Run the installer and choose the destination folder.
 3. Start **BimmerStein Tuning Suite** from the Start menu or desktop shortcut.
 
-The Beta 16 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
+The Beta 17 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
 that the filename and SHA-256 checksum match the release before continuing.
 
 ### Portable package
@@ -201,8 +201,8 @@ Map Studio works on a local snapshot until **Apply to _table name_** is chosen. 
 - **Linear** and shape-preserving **PCHIP** interpolation for curves.
 - **Bilinear** and shape-preserving **PCHIP** interpolation for two-axis maps.
 - **Hold**, **Linear**, and **Disabled** boundary choices for curves and maps.
-- Map-only **Local trend (4 × 4)** and **Global trend** choices. Local trend fits the nearest
-  4 × 4 source neighborhood; Global trend fits the complete source table. Linear and both trend
+- Map-only **Local trend (4 Ã— 4)** and **Global trend** choices. Local trend fits the nearest
+  4 Ã— 4 source neighborhood; Global trend fits the complete source table. Linear and both trend
   methods continue across the complete destination grid.
 - Anomaly detection, selected-cell harmonic repair, whole-table smoothing with a mandatory preview, local undo/redo, difference views, slices, 3D review, and a safety summary.
 - Whole-table actions such as **Find anomalies**, **Smooth table**, and **Copy Entire Table** are
@@ -217,14 +217,14 @@ Map Studio works on a local snapshot until **Apply to _table name_** is chosen. 
   including Compact density and explicit zoom or Fit changes.
 
 For a physically expanded table whose final rows or columns repeat a smaller calibration, use
-**Detect** or select the unique 2 × 2-or-larger source rectangle and choose **Use Region**. Then
-choose **Expand to _columns_ × _rows_**. Map Studio keeps the ROM table's existing physical dimensions,
+**Detect** or select the unique 2 Ã— 2-or-larger source rectangle and choose **Use Region**. Then
+choose **Expand to _columns_ Ã— _rows_**. Map Studio keeps the ROM table's existing physical dimensions,
 creates evenly spaced destination axes by default, and interpolates the selected source across all
 available cells. Switch to custom axes when specific breakpoints are required. Storage-backed axes
 must remain strictly monotonic after their real values are encoded; static axes cannot be expanded.
 
 Increasing a destination axis beyond the selected source range requires **Linear**, **Local trend
-(4 × 4)**, or **Global trend**. Adding more breakpoints within the original range is interpolation,
+(4 Ã— 4)**, or **Global trend**. Adding more breakpoints within the original range is interpolation,
 not extrapolation. Changing the source region, destination grid, interpolation method, or boundary
 policy invalidates the current preview so stale results cannot be applied accidentally.
 
@@ -236,7 +236,7 @@ is reloaded. Numerical tools cannot determine whether a calibration is safe for 
 ### Scale a MAF table
 
 Open the destination table and choose **MAF Scale**. The action is available for editable numeric
-tables with exactly 256 cells, including the common 16 × 16 and 256 × 1 layouts. Recognized MAF
+tables with exactly 256 cells, including the common 16 Ã— 16 and 256 Ã— 1 layouts. Recognized MAF
 table names open directly. If a compatible table uses another name, the suite asks whether to use
 the current table as a manual MAF destination; the table name, shape, and cell count are shown
 before anything is generated.
@@ -246,7 +246,7 @@ transfer function. Inches are the default unit. Each catalog record supplies a d
 diameter, which initially fills both source and target so the area factor remains 1.0; the arrow
 controls change either diameter by 0.25. Configure the ECU electrical model and optional series
 resistance. The built-in
-presets use an 8,980 Ω pull-up for MS41 and 4,700 Ω for MS43. Select **Custom** to enter another
+presets use an 8,980 Î© pull-up for MS41 and 4,700 Î© for MS43. Select **Custom** to enter another
 pull-up resistance. Catalog diameter information is shown when available, but uncertain or unknown
 dimensions must be verified against the actual installation.
 
@@ -258,7 +258,7 @@ manager saves; **Cancel** discards the manager session.
 
 Review the selected curve in **Source**, then choose **Generate Preview** to enable **Result** and
 **Changes**. The broad table-first workspace follows Map Studio's sizing and keeps all three views in
-the destination definition's real shape. That definition—not the MAF preset—controls the engineering-
+the destination definition's real shape. That definitionâ€”not the MAF presetâ€”controls the engineering-
 unit conversion, raw storage range, and quantization. Preview values use its decimal precision and
 automatically fit the available grid width. The scaler maps its 256 values in row-major order and
 refuses values the destination cannot represent; it does not silently clip output or change a
@@ -601,7 +601,7 @@ files.
 
 - Project: [github.com/CAATZ/bimmerstein-tuning-suite](https://github.com/CAATZ/bimmerstein-tuning-suite)
 - Issues: [Report a bug or request a feature](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
-- Release notes: [Beta 16 release notes](../RELEASE_NOTES.md)
+- Release notes: [Beta 17 release notes](../RELEASE_NOTES.md)
 - Licensing: [GNU GPL and third-party notices](../THIRD_PARTY_NOTICES.md)
 
 Useful bug reports include the ECU or ROM version, Windows version, display-scaling percentage,

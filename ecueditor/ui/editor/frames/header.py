@@ -1,16 +1,46 @@
 """Shared table-frame title band (spec §5, B1: description rendered at last)."""
 from __future__ import annotations
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QFrame, QSizePolicy
 from PySide6.QtGui import QFont
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 from ecueditor.ui.design.theme_manager import current_theme
 from ecueditor.ui.design.icons import pixmap
 from ecueditor.ui.workspace.status_chips import Chip
 
 
+class _DescriptionScroll(QScrollArea):
+    """Wrap at the viewport width and scroll text that cannot fit vertically."""
+
+    def __init__(self, label: QLabel) -> None:
+        super().__init__()
+        self._label = label
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(label)
+        label.setAutoFillBackground(False)
+        self.viewport().setAutoFillBackground(False)
+        label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.setMinimumHeight(label.fontMetrics().lineSpacing() + 2)
+
+    def sizeHint(self) -> QSize:
+        hint = self._label.sizeHint()
+        # Longer descriptions remain readable without displacing the table itself.
+        return QSize(hint.width(), min(hint.height(), self._label.fontMetrics().lineSpacing() * 6))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._label.setMinimumHeight(0)
+        text_height = self._label.heightForWidth(self.viewport().width())
+        self._label.setMinimumHeight(text_height)
+        self.setMaximumHeight(min(text_height + 2, self._label.fontMetrics().lineSpacing() * 6))
+
+
 class FrameHeader(QWidget):
     def __init__(self, tdef, *, warning_style: bool = False, parent=None) -> None:
         super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         t = current_theme()
         self.setObjectName("frameHeader")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -53,8 +83,9 @@ class FrameHeader(QWidget):
         else:
             self._desc.setStyleSheet(f"color: {t.text_dim};")
         self._desc.setText(text)
-        lay.addWidget(self._desc)
-        self._desc.setVisible(bool(text))
+        self._description_scroll = _DescriptionScroll(self._desc)
+        lay.addWidget(self._description_scroll)
+        self._description_scroll.setVisible(bool(text))
 
     def title_text(self) -> str: return self._title.text()
     def description_text(self) -> str: return self._desc.text()

@@ -31,6 +31,13 @@ QToolButton:hover {{ background: {rgba(t.accent, 0.14)}; border-color: {rgba(t.a
 QToolButton:pressed {{ background: {t.accent_pressed}; color: #ffffff; }}
 QToolButton:checked {{ background: {rgba(t.accent, 0.20)}; border-color: {t.accent}; }}
 QToolButton:disabled {{ color: {t.text_disabled}; }}
+QToolBar QToolButton[popupMode="1"] {{ padding-right: 25px; }}
+QToolBar QToolButton::menu-button {{ subcontrol-origin: padding; subcontrol-position: right;
+    width: 20px; background: transparent; border: none;
+    border-left: 1px solid {t.border_strong};
+    border-top-right-radius: {t.radius[1]}px; border-bottom-right-radius: {t.radius[1]}px; }}
+QToolBar QToolButton::menu-button:hover {{ background: {rgba(t.accent, 0.14)}; }}
+QToolBar QToolButton::menu-button:pressed {{ background: {t.accent_pressed}; }}
 QToolBar::separator {{ background: {t.border}; width: 1px; margin: {t.space[0]}px {t.space[1]}px; }}
 QStatusBar {{ background: {t.surface2}; color: {t.text_dim};
               border-top: 1px solid {t.border}; }}

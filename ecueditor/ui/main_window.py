@@ -257,6 +257,12 @@ class MainWindow(QMainWindow):
         self.menu_file.addSeparator(); self.menu_file.addAction(self.action_quit)
         self.menu_edit = mb.addMenu("&Edit")
         self.menu_edit.addAction(self.action_settings)
+        self.action_import_table = QAction("Import into Active &Table…", self)
+        self.action_import_table.setEnabled(False)
+        self.action_import_table.triggered.connect(
+            lambda: self._open_table_import(self.documents.active_document())
+        )
+        self.menu_edit.addAction(self.action_import_table)
         self.menu_compare = mb.addMenu("&Compare")
         self.menu_compare.addAction(self.action_compare_images)
         self.menu_logger = mb.addMenu("&Logger")
@@ -310,6 +316,9 @@ class MainWindow(QMainWindow):
         self.menu_window.aboutToShow.connect(self._refresh_window_menu)
         self.documents.documentCountChanged.connect(self._update_window_actions)
         self.documents.workspaceModeChanged.connect(self._on_workspace_mode_changed)
+        self.documents.restoreAvailabilityChanged.connect(
+            self.action_window_restore_active.setEnabled
+        )
         self._update_window_actions(0)
 
         self.menu_help = mb.addMenu("&Help")
@@ -332,13 +341,12 @@ class MainWindow(QMainWindow):
             self.action_window_tile,
             self.action_window_cascade,
             self.action_window_minimize_all,
-            self.action_window_restore_active,
             self.action_window_restore_all,
         ):
             action.setEnabled(has_documents)
         self.action_window_next.setEnabled(count > 1)
         self.action_window_previous.setEnabled(count > 1)
-        self.action_workspace_compare.setEnabled(count > 1)
+        self.action_window_restore_active.setEnabled(self.documents.can_restore_active_document())
         if hasattr(self, "menu_compare_with"):
             self.menu_compare_with.setEnabled(count > 1)
 
@@ -399,7 +407,7 @@ class MainWindow(QMainWindow):
             self.workspace_chip.setText(mode.title())
             if mode == "compare":
                 self.workspace_chip.setToolTip(
-                    "Two windows are paired side by side; choose another from Compare Active With"
+                    "Arrange windows side by side; choose a partner from Compare Active With"
                 )
             else:
                 self.workspace_chip.setToolTip(f"{mode.title()} workspace layout")
@@ -922,6 +930,8 @@ class MainWindow(QMainWindow):
             menubar.mapStudioRequested.connect(lambda d=doc: self._open_map_studio(d))
         if menubar is not None and hasattr(menubar, "mafScalingRequested"):
             menubar.mafScalingRequested.connect(lambda d=doc: self._open_maf_scaling(d))
+        if menubar is not None and hasattr(menubar, "importTableRequested"):
+            menubar.importTableRequested.connect(lambda d=doc: self._open_table_import(d))
         grid = getattr(doc, "grid", None)
         # Finalize font, row, and column metrics before DocumentArea asks for sizeHint().
         # Applying these after add_document made the MDI window fit the constructor's 42 px
@@ -995,6 +1005,13 @@ class MainWindow(QMainWindow):
         ):
             return
         self._on_document_edited(doc)
+
+    def _open_table_import(self, doc) -> None:
+        from ecueditor.ui.editor.table_import import TableImportDialog
+
+        if doc is None or getattr(doc, "grid", None) is None:
+            return
+        TableImportDialog(doc, self._services, list(self.rom_tree._roms), self).exec()
 
     def _open_map_studio(self, doc) -> None:
         """Open one native Map Studio document for the source table."""
@@ -1221,6 +1238,10 @@ class MainWindow(QMainWindow):
         if doc is not None and hasattr(doc, "rom"):
             self._selected_rom = doc.rom
         grid = getattr(doc, "grid", None) if doc is not None else None
+        self.action_import_table.setEnabled(
+            grid is not None and not doc.table.definition.locked
+            and doc.table.definition.type in {"1D", "2D", "3D"}
+        )
         if grid is not None:
             self.table_toolbar.bind(grid)
         else:

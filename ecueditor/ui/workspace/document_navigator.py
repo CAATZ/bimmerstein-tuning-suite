@@ -29,7 +29,7 @@ class DocumentNavigator(QWidget):
         self.restore_button = QToolButton(self)
         self.restore_button.setObjectName("restoreDocumentButton")
         self.restore_button.setText("Restore")
-        self.restore_button.setToolTip("Restore the active window")
+        self.restore_button.setToolTip("Reset the active window to its fitted size and default position")
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 3, 6, 3)
@@ -44,6 +44,7 @@ class DocumentNavigator(QWidget):
         documents.activeDocumentChanged.connect(self._sync_active)
         documents.documentTitleChanged.connect(self._sync_title)
         documents.workspaceModeChanged.connect(self._sync_mode)
+        documents.restoreAvailabilityChanged.connect(self.restore_button.setEnabled)
         self._rebuild()
         self._sync_mode(documents.workspace_mode())
 
@@ -66,7 +67,7 @@ class DocumentNavigator(QWidget):
             self.tabs.setCurrentIndex(self._documents.index(active))
         self.tabs.blockSignals(False)
         has_documents = bool(self._documents)
-        self.restore_button.setEnabled(has_documents)
+        self.restore_button.setEnabled(self._documents_area.can_restore_active_document())
         self.setVisible(has_documents)
 
     def _activate_index(self, index: int) -> None:
@@ -95,5 +96,7 @@ class DocumentNavigator(QWidget):
         focused = mode == "focus"
         self.restore_button.setText("Exit Focus" if focused else "Restore")
         self.restore_button.setToolTip(
-            "Return to the previous workspace" if focused else "Restore the active window"
+            "Return to the previous workspace" if focused else
+            "Restore the Compare layout" if mode == "compare" else
+            "Reset the active window to its fitted size and default position"
         )

@@ -20,6 +20,7 @@ class AppServices:
     definition_paths: list[Path] = field(default_factory=list)   # def files behind `library` (force-load picker)
     theme_manager: ThemeManager | None = None
     plugin_failures: list[str] = field(default_factory=list)
+    startup_files: list[Path] = field(default_factory=list)
 
 def build_app(services: AppServices, argv: list[str] | None = None) -> QApplication:
     instance = QApplication.instance()
@@ -47,5 +48,10 @@ def build_app(services: AppServices, argv: list[str] | None = None) -> QApplicat
     # too: the window appears on the first event-loop iteration of app.exec().
     # Do not inline show() without re-running tests/ui on Windows.
     from PySide6.QtCore import QTimer
-    QTimer.singleShot(0, window.show)
+    def show_and_open() -> None:
+        window.show()
+        if services.startup_files:
+            window.open_files(services.startup_files)
+
+    QTimer.singleShot(0, show_and_open)
     return app

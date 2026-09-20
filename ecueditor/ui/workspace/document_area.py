@@ -90,6 +90,7 @@ class DocumentArea(QMdiArea):
     documentClosed = Signal(object)
     documentTitleChanged = Signal(object, str)
     workspaceModeChanged = Signal(str)
+    restoreAvailabilityChanged = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -124,6 +125,8 @@ class DocumentArea(QMdiArea):
         self._content_fit_timer.setInterval(0)
         self._content_fit_timer.timeout.connect(self._flush_content_fit)
         self.subWindowActivated.connect(self._on_subwindow_activated)
+        self.activeDocumentChanged.connect(self._emit_restore_availability)
+        self.workspaceModeChanged.connect(self._emit_restore_availability)
 
     # --- introspection -------------------------------------------------------
     def documents(self) -> list[QWidget]:
@@ -196,6 +199,7 @@ class DocumentArea(QMdiArea):
         if icon is not None:
             window.setWindowIcon(icon)
         window.closeRequested.connect(self.close_document)
+        window.windowStateChanged.connect(self._emit_restore_availability)
 
         self._windows[key] = window
         self._titles[key] = title
@@ -396,16 +400,39 @@ class DocumentArea(QMdiArea):
         else:
             self.set_workspace_mode("focus")
 
+    def can_restore_active_document(self) -> bool:
+        return id(self._active) in self._windows
+
+    def _emit_restore_availability(self, *_args) -> None:
+        self.restoreAvailabilityChanged.emit(self.can_restore_active_document())
+
     def restore_active_document(self) -> None:
-        """Expose an unambiguous restore path for Focus and manually maximized children."""
+        """Exit Focus, reapply Compare, or reset the active child's Studio geometry."""
         if self._workspace_mode == "focus":
             self.set_workspace_mode(self._workspace_before_focus)
+            return
+        if self._workspace_mode == "compare":
+            self._apply_workspace_mode()
             return
         active_window = (
             self._windows.get(id(self._active)) if self._active is not None else None
         )
         if active_window is not None:
             active_window.showNormal()
+            document = active_window.widget()
+            if document is not None:
+                desired = self._size_new_window(active_window, document)
+                refined = self._refine_grid_window_size(active_window, document)
+                if refined is not None:
+                    desired = desired.expandedTo(refined)
+                self._place_new_studio_window(active_window)
+                self._remember_constrained_size(
+                    active_window, desired,
+                    content_driven=active_window.property("documentKind") in {
+                        "grid", "utility", "mapstudio",
+                    },
+                )
+                self._schedule_content_fit(active_window, force=True)
 
     def tile_documents(self) -> None:
         self.set_workspace_mode("studio")
@@ -501,14 +528,14 @@ class DocumentArea(QMdiArea):
             vertical_needed, horizontal_needed = updated_vertical, updated_horizontal
         return QSize(width, height)
 
-    def _place_new_studio_window(self, window: QMdiSubWindow) -> None:
-        """Place only the new Studio window; existing user geometry is authoritative."""
+    def _place_new_studio_window(self, window: _DocumentSubWindow) -> None:
+        """Place one Studio window in its default slot without moving its peers."""
         kind = str(window.property("documentKind") or "generic")
         peers = [
             candidate for candidate in self._windows.values()
             if str(candidate.property("documentKind") or "generic") == kind
         ]
-        index = max(0, len(peers) - 1)
+        index = peers.index(window)
         canvas_width, canvas_height = self._canvas_dimensions()
         win_w, win_h = window.width(), window.height()
         if kind == "grid":

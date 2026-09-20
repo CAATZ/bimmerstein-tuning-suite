@@ -36,6 +36,7 @@ from scripts.build_nuitka_release import (  # noqa: E402
 
 
 _SOURCE_ROOT_FILES = (
+    "tuning-suite-capabilities.json",
     "BUILDING.md",
     "LICENSE",
     "MANIFEST.in",
@@ -48,6 +49,7 @@ _SOURCE_ROOT_FILES = (
 _SOURCE_TREES = ("ecueditor", "manual", "plugins", "resources")
 _SOURCE_SCRIPTS = (
     "packaging/ecueditor.iss",
+    "packaging/ecueditor-win7.iss",
     "packaging/ecueditor.spec",
     "packaging/nuitka_entry.py",
     "packaging/build_user_manual.py",

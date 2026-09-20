@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="RELEASE_NOTES.md"><strong>Beta 16 release</strong></a>
+  <a href="RELEASE_NOTES.md"><strong>Beta 17 release</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf">User Manual</a>
   &nbsp;&middot;&nbsp;
@@ -39,19 +39,20 @@ workflows.
 
 ## Beta release
 
-This build is **0.1.0 Beta 16** (`0.1.0b16`):
+This build is **0.1.0 Beta 17** (`0.1.0b17`):
 
-[BimmerStein Tuning Suite 0.1.0 Beta 16 release](RELEASE_NOTES.md)
+[BimmerStein Tuning Suite 0.1.0 Beta 17 release](RELEASE_NOTES.md)
 
 The release provides:
 
 - A standard Windows installer and portable ZIP.
 - A compiled Windows installer and portable ZIP (`Windows-x64-Nuitka-*`).
-- A corresponding-source ZIP.
+- A Windows 7 SP1 x64 installer and portable ZIP (`Win7-x64-Nuitka-*`).
+- Corresponding-source ZIPs.
 - SHA-256 checksums and an exact build-environment inventory for each build backend.
 
-Both portable executables require the DLLs and resources beside them. Extract the complete ZIP
-before running one. The two packages contain the same application and resources; the **Nuitka**
+All portable executables require the DLLs and resources beside them. Extract the complete ZIP
+before running one. The modern Windows packages contain the same application and resources; the **Nuitka**
 suffix identifies only the compiled build backend. The executables are not code-signed, so Windows
 may display an unknown-publisher warning.
 
@@ -64,6 +65,9 @@ may display an unknown-publisher warning.
 - Propagate edits across tables that share the same physical axis data.
 - Copy, paste, interpolate selections, compare, undo, and create revert points.
 - Compare open images by table values, dimensions, and X/Y axes, including static axes.
+- Import a numeric table from a donor BIN with donor/current/result previews. Copy values and axes
+  with repeated edge padding, or resample values onto the current axes. Review storage rounding and
+  shared-table effects, then apply the import as one undoable edit from the table toolbar or Edit menu.
 - Open curves and maps in the integrated Map Studio to expand padded low-density tables, resample
   onto editable breakpoint grids, repair or smooth values, and review changes before one-step apply.
 - Scale the current MAF table or a managed transfer function directly into a definition-backed

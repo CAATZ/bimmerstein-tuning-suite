@@ -1,17 +1,17 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.0b16"
+  #define AppVersion "0.1.0b17"
 #endif
 #ifndef AppDisplayVersion
-  #define AppDisplayVersion "0.1.0 Beta 16"
+  #define AppDisplayVersion "0.1.0 Beta 17"
 #endif
 #ifndef AppNumericVersion
-  #define AppNumericVersion "0.1.0.16"
+  #define AppNumericVersion "0.1.0.17"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\.tmp\release-build\dist\ecueditor"
 #endif
 #ifndef OutputDir
-  #define OutputDir "..\release\0.1.0b16"
+  #define OutputDir "..\release\0.1.0b17"
 #endif
 #ifndef PackageSuffix
   #define PackageSuffix ""
@@ -25,7 +25,7 @@ AppVerName=BimmerStein Tuning Suite {#AppDisplayVersion}
 AppPublisher=CAATZ
 VersionInfoVersion={#AppNumericVersion}
 VersionInfoCompany=CAATZ
-VersionInfoDescription=BimmerStein Tuning Suite Beta Installer
+VersionInfoDescription=BimmerStein Tuning Suite Installer
 VersionInfoProductName=BimmerStein Tuning Suite
 VersionInfoProductVersion={#AppNumericVersion}
 DefaultDirName={localappdata}\Programs\BimmerStein Tuning Suite
