@@ -39,6 +39,7 @@ class MafRecord:
     data_sha256: str
     notes: tuple[str, ...]
     uncertainty: tuple[str, ...]
+    voltage_values_v: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

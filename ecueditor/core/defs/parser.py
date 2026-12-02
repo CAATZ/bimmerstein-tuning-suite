@@ -37,8 +37,17 @@ def _load_root(path: str | Path) -> ET.Element:
         raw = Path(path).read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError as exc:
         raise DefinitionError(f"definition file not found: {path}") from exc
-    raw = re.sub(r"<!DOCTYPE.*?\]>", "", raw, flags=re.DOTALL)
-    raw = re.sub(r"&(?!(amp|lt|gt|quot|apos);)", "&amp;", raw)
+    doctype = re.search(r"<!DOCTYPE.*?\]>", raw, flags=re.DOTALL)
+    if doctype:
+        # RomRaider uses numeric character aliases for units and line breaks.
+        aliases = dict(re.findall(
+            r"""<!ENTITY\s+([\w.-]+)\s+["'](&#(?:\d+|x[\da-fA-F]+);)["']\s*>""",
+            doctype.group(),
+        ))
+        raw = raw[:doctype.start()] + raw[doctype.end():]
+        if aliases:
+            raw = re.sub(r"&([\w.-]+);", lambda m: aliases.get(m[1], m[0]), raw)
+    raw = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+);)", "&amp;", raw)
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as exc:
@@ -72,13 +81,7 @@ def _validate_supported_dialect(root: ET.Element) -> None:
             raise DefinitionError(
                 f"unsupported table-base inheritance on {table_name!r}"
             )
-        scales = table.findall("scaling")
-        if len(scales) > 1:
-            raise DefinitionError(
-                f"unsupported multiple scaling categories on {table_name!r}"
-            )
-        if scales:
-            scale = scales[0]
+        for scale in table.findall("scaling"):
             unsupported = sorted(set(scale.attrib) - supported_scale_attributes)
             if unsupported:
                 raise DefinitionError(
@@ -90,22 +93,30 @@ def _validate_supported_dialect(root: ET.Element) -> None:
                 raise DefinitionError(
                     f"unsupported scaling-base inheritance on {table_name!r}"
                 )
-            if category is not None and category.casefold() != "default":
+            if category is not None and category.casefold() not in {"default", "metric", "imperial"}:
                 raise DefinitionError(
                     f"unsupported scaling category {category!r} on {table_name!r}"
                 )
 
 
-def _romid_of_node(rom: ET.Element) -> RomId:
+def _romid_of_node(rom: ET.Element, by_xid: dict[str, list[ET.Element]]) -> RomId:
     rid = rom.find("romid")
     if rid is None:
         raise DefinitionError("<rom> has no <romid>")
     mm = rid.find("memmodel")
+    submodel = rid.findtext("submodel")
+    if not submodel and rom.get("base"):
+        from ecueditor.core.defs.inheritance import _ancestor_chain
+        submodel = next((
+            name for layer in reversed(_ancestor_chain(by_xid, rom))
+            if (name := layer.findtext("romid/submodel"))
+        ), None)
     return RomId(
         xmlid=rid.findtext("xmlid") or "",
         internal_id_address=_hexint(rid.findtext("internalidaddress")),
         internal_id_string=rid.findtext("internalidstring"),
         ecuid=rid.findtext("ecuid"),
+        submodel=submodel,
         filesize=_filesize(rid.findtext("filesize")),
         memmodel=mm.text if mm is not None else None,
         memmodel_endian=mm.get("endian") if mm is not None else None,
@@ -114,6 +125,8 @@ def _romid_of_node(rom: ET.Element) -> RomId:
 
 
 class DefinitionDocument:
+    warnings: tuple[str, ...] = ()
+
     def __init__(self, path: str | Path, root: ET.Element) -> None:
         self.path = Path(path)
         self._rom_nodes = list(root.iter("rom"))
@@ -121,9 +134,10 @@ class DefinitionDocument:
     @property
     def rom_ids(self) -> list[RomId]:
         out: list[RomId] = []
+        by_xid = self._nodes_by_xmlid()
         for rom in self._rom_nodes:
             if rom.find("romid") is not None:
-                out.append(_romid_of_node(rom))
+                out.append(_romid_of_node(rom, by_xid))
         return out
 
     def find_matches(self, image: bytes) -> list[tuple[RomId, MemoryModel]]:
@@ -165,7 +179,7 @@ class DefinitionDocument:
 
         by_xid = self._nodes_by_xmlid()
         for rom in by_xid.get(romid.xmlid.casefold(), ()):
-            if _romid_of_node(rom) == romid:
+            if _romid_of_node(rom, by_xid) == romid:
                 return resolve_rom_element(by_xid, rom)
         raise DefinitionError(f"matched definition {romid.xmlid!r} is no longer present")
 

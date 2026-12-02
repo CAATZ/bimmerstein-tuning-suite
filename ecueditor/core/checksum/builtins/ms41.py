@@ -1,23 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Includes code adapted from MS41 Projects/Flasher under the MIT License.
 # Copyright (c) 2026 CAATZ
-# Modified for BimmerStein Tuning Suite on 2026-09-05; see THIRD_PARTY_NOTICES.md.
+# Modified for BimmerStein Tuning Suite on 2026-12-01; see THIRD_PARTY_NOTICES.md.
 
 from __future__ import annotations
 from ecueditor.core.plugins.registry import register
 from ecueditor.core.checksum.base import ChecksumReport, RegionStatus
+from ecueditor.core.checksum.crc import crc16 as _crc
 from ecueditor.core.errors import ChecksumError
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Ported verbatim from the MS41 checksum reference — DO NOT
-# modify the algorithm. Original module docstring, preserved here for context:
-#
-# checksum.py — BMW MS41.0/.1/.2/.3 ROM checksum verification and correction.
-#
-# The full algorithm was reverse-engineered and VERIFIED byte-for-byte against real dumps:
-# a stock MS41.1 323i plus three independent ID-60 (MS41.1) DME reads, two of them
-# tuned.  All checksums match on every ID-60 image.
-#
 # There are THREE checksum systems in a 256 KB MS41 image, all CRC-16 (poly 0xA001,
 # reflected, table-driven), all computed directly on FILE offsets (no whole-image
 # swap), and all stored little-endian:
@@ -29,10 +21,9 @@ from ecueditor.core.errors import ChecksumError
 #
 #   2. Program checksum  (3 regions, CRC chained through them)
 #        initial : big-endian uint16 at file[0x6066]
-#        region a: file[0x6100 : trim_ff(0x7FFF)]
-#        region b: file[0x0000 : trim_ff(0x3FFF)]
-#        region c: upper 128 KB rearranged into a linear buffer (adjacent 0x4000
-#                  block pairs swapped), trimmed of trailing 0xFF
+#        starts  : logical 0x2100, 0x4000, 0x20000
+#        ends    : three exclusive logical endpoints stored as uint32 LE at file
+#                  0x634E. Adjacent 0x4000-byte banks are swapped in a full read.
 #        stored  : file[0x6050] (uint16 LE)
 #
 #   3. Calibration checksum table  (the "4E 00 FF FF" block at the cal section)
@@ -70,32 +61,8 @@ _PROG_STORE   = 0x6050
 _CAL_MAGIC    = b"\x4E\x00\xFF\xFF"
 
 
-# ─────────────────────────── CRC-16 (poly 0xA001) ─────────────────────────────
-_POLY = 0xA001
-_TABLE = []
-for _i in range(256):
-    _n = 0; _n2 = _i
-    for _j in range(8):
-        _n = ((_n >> 1) ^ _POLY) if (_n2 ^ _n) & 1 else (_n >> 1)
-        _n2 >>= 1
-    _TABLE.append(_n)
-
-
-def _crc(buf, init: int) -> int:
-    s = init
-    for b in buf:
-        s = (s >> 8) ^ _TABLE[(s ^ b) & 0xFF]
-    return s
-
 def _u16le(d, a): return d[a] | (d[a + 1] << 8)
 def _be16(d, a):  return (d[a] << 8) | d[a + 1]
-
-def _find_end(buf, start: int) -> int:
-    """Scan downward from `start` while bytes are 0xFF; return first-kept index."""
-    while start > 0 and buf[start] == 0xFF:
-        start -= 1
-    return start + 1
-
 
 # ─────────────────────────── Individual checksums ─────────────────────────────
 
@@ -103,40 +70,54 @@ def _boot_calc(d) -> int:
     return _crc(d[_BOOT_REGION[0]:_BOOT_REGION[1]], _BOOT_INIT)
 
 def _prog_calc(d) -> int:
-    init = _be16(d, _PROG_INIT_AT)
-    s = _crc(d[0x6100:_find_end(d, 0x7FFF)], init)
-    s = _crc(d[0x0000:_find_end(d, 0x3FFF)], s)
-    buf = bytearray(0x20000)
-    for src, dst in ((0x24000, 0x00000), (0x20000, 0x04000), (0x2C000, 0x08000),
-                     (0x28000, 0x0C000), (0x34000, 0x10000), (0x30000, 0x14000),
-                     (0x3C000, 0x18000), (0x38000, 0x1C000)):
-        buf[dst:dst + 0x4000] = d[src:src + 0x4000]
-    s = _crc(buf[0x00000:_find_end(buf, 0x1FFFF)], s)
-    return s
+    end_a, end_b, end_c = struct.unpack_from("<III", d, 0x634E)
+    if not (0x2100 < end_a <= 0x4000 and 0x4000 < end_b <= 0x8000
+            and 0x20000 < end_c <= FULL_ROM_SIZE):
+        raise ChecksumError("Invalid MS41 program checksum bounds in the ROM header.")
+    image = memoryview(d)
+    crc = _crc(image[0x6100:0x4000 + end_a], _be16(d, _PROG_INIT_AT))
+    crc = _crc(image[:end_b - 0x4000], crc)
+    for bank in range(0x20000, end_c, 0x4000):
+        offset = bank ^ 0x4000
+        length = min(0x4000, end_c - bank)
+        crc = _crc(image[offset:offset + length], crc)
+    return crc
 
-def _cal_entries(d):
-    """Yield (store_addr, calc_value) for each calibration-table checksum."""
+
+def _program_region(d) -> RegionStatus:
+    try:
+        calculated = _prog_calc(d)
+    except ChecksumError as exc:
+        return RegionStatus("Program", "unavailable", str(exc))
+    stored = _u16le(d, _PROG_STORE)
+    return RegionStatus("Program", "ok" if stored == calculated else "mismatch",
+                        f"stored 0x{stored:04X} / calc 0x{calculated:04X}")
+
+def _cal_entries(d) -> list[tuple[int, int]]:
+    """Return checksum slots only after reaching the table's terminator."""
     start = d.find(_CAL_MAGIC)
-    if start < 0:
-        return
+    if start < 0 or start + 0x10 > len(d):
+        return []
     init = _be16(d, start + 0x0E)
     pos = start
-    for _ in range(20):
+    entries: list[tuple[int, int]] = []
+    while pos + 2 <= len(d):
         ss = _u16le(d, pos)
         if ss == 0xFFFF:
-            break
+            return entries
         store = start + ss
-        if store + 2 > len(d) or store < pos:
+        if len(entries) == 20 or store < pos + 2 or store + 2 > len(d):
             break
-        yield store, _crc(d[pos:store], init)
+        entries.append((store, _crc(d[pos:store], init)))
         pos = store + 2
+    return []
 
 
 # ─────────────────────────── Public verify / correct ─────────────────────────
 
 def _cal_verify(d) -> Tuple[bool, int, int]:
     """Return (all_ok, n_ok, n_total) for the calibration checksum table."""
-    cal = list(_cal_entries(d))
+    cal = _cal_entries(d)
     n_ok = sum(1 for a, c in cal if _u16le(d, a) == c)
     return (n_ok == len(cal) and len(cal) > 0), n_ok, len(cal)
 
@@ -158,10 +139,9 @@ def verify_checksum(data: bytearray) -> Tuple[bool, List[str]]:
         details.append(f"Boot-sector  : stored 0x{bs:04X} / calc 0x{bc:04X}  "
                        f"{'OK' if bc == bs else 'MISMATCH'}")
         ok &= (bc == bs)
-        pc, ps = _prog_calc(d), _u16le(d, _PROG_STORE)
-        details.append(f"Program      : stored 0x{ps:04X} / calc 0x{pc:04X}  "
-                       f"{'OK' if pc == ps else 'MISMATCH'}")
-        ok &= (pc == ps)
+        program = _program_region(d)
+        details.append(f"Program      : {program.detail}  {program.status.upper()}")
+        ok &= (program.status == "ok")
         cal_ok, n_ok, n_tot = _cal_verify(d)
         details.append(f"Calibration  : {n_ok}/{n_tot} checksums OK")
         ok &= cal_ok
@@ -172,8 +152,7 @@ def verify_checksum(data: bytearray) -> Tuple[bool, List[str]]:
     if size == TUNE_SIZE:
         cal_ok, n_ok, n_tot = _cal_verify(d)
         if n_tot == 0:
-            return False, ["24 KB partial: no calibration checksum table found "
-                           "(missing '4E 00 FF FF' block)."]
+            return False, ["24 KB partial: no calibration checksum table could be read."]
         return cal_ok, [
             f"24 KB partial — calibration checksum table: {n_ok}/{n_tot} OK.",
             "Boot/program checksums are outside the partial and unaffected by "
@@ -211,7 +190,8 @@ def correct_checksums(data: bytearray, correct_program: bool = True
             details.append(f"Boot-sector corrected: 0x{bs:04X} → 0x{bc:04X}")
 
     # Calibration table — present in both full ROM and 24 KB partial (magic auto-located).
-    for store, calc in _cal_entries(out):
+    cal_entries = _cal_entries(out)
+    for store, calc in cal_entries:
         if _u16le(out, store) != calc:
             struct.pack_into("<H", out, store, calc); fixed += 1
             details.append(f"Cal checksum @0x{store:05X} corrected → 0x{calc:04X}")
@@ -222,8 +202,12 @@ def correct_checksums(data: bytearray, correct_program: bool = True
             struct.pack_into("<H", out, _PROG_STORE, pc); fixed += 1
             details.append(f"Program corrected: 0x{ps:04X} → 0x{pc:04X}")
 
-    details.append(f"{fixed} checksum(s) corrected." if fixed
-                   else "All checksums already valid — no changes.")
+    if not cal_entries:
+        details.append("No calibration checksum table could be read.")
+    if fixed:
+        details.append(f"{fixed} checksum(s) corrected.")
+    elif cal_entries:
+        details.append("No checksum corrections needed.")
     return out, details
 
 
@@ -236,11 +220,6 @@ def checksum_state(data: bytearray) -> str:
     if b == CK_ENABLED:  return "enabled"
     if b == CK_DISABLED: return "disabled"
     return "unknown"
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# End of the reference checksum implementation.
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @register("checksums", "ms41")
@@ -261,13 +240,10 @@ class MS41Checksum:
         return details
 
     def report(self, data: bytes) -> ChecksumReport:
-        # bytearray, not bytes: matches verify_checksum's own local `d` and satisfies
-        # checksum_state(data: bytearray)'s existing (ported-verbatim) type — no behavior
-        # difference, since every helper below only slices/indexes/`.find()`s `d`.
         d = bytearray(data)
         if len(d) != FULL_ROM_SIZE:
             # 24 KB cal-only framing: boot/program/verify-switch regions are absent.
-            cal_ok, n_ok, n_tot = _cal_verify(d)  # 3-tuple (all_ok, n_ok, n_total) — matches verify_checksum
+            cal_ok, n_ok, n_tot = _cal_verify(d)
             return ChecksumReport(regions=(
                 RegionStatus("Boot", "n/a", "not present in 24 KB read"),
                 RegionStatus("Program", "n/a", "not present in 24 KB read"),
@@ -280,9 +256,7 @@ class MS41Checksum:
         if not self._correct_program:
             prog = RegionStatus("Program", "n/a", "program correction disabled")
         else:
-            pc, ps = _prog_calc(d), _u16le(d, _PROG_STORE)
-            prog = RegionStatus("Program", "ok" if pc == ps else "mismatch",
-                                f"stored 0x{ps:04X} / calc 0x{pc:04X}")
+            prog = _program_region(d)
         cal_ok, n_ok, n_tot = _cal_verify(d)
         cal = RegionStatus("Calibration", "ok" if cal_ok else "mismatch", f"{n_ok}/{n_tot}")
         state = checksum_state(d)                  # "enabled" | "disabled" | "unknown" | "n/a"

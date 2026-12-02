@@ -1,10 +1,11 @@
 from __future__ import annotations
 from PySide6 import QtWidgets
 import pyqtgraph as pg
+from ecueditor.ui.design.inputs import ChoiceBox, NumberBox
 from ecueditor.core.logger.analysis.injector import InjectorAnalysis, InjectorParams, InjectorFilters
 from ecueditor.core.logger.analysis.channels import ChannelMap
 from ecueditor.core.errors import ECUEditorError
-from ecueditor.ui.logger.analysis.common import confirm_reapply_dialog
+from ecueditor.ui.logger.analysis.common import confirm_reapply_dialog, plot_refresh_timer
 
 class InjectorTab(QtWidgets.QWidget):
     title = "Injector"
@@ -14,6 +15,7 @@ class InjectorTab(QtWidgets.QWidget):
         self.engine = InjectorAnalysis(channel_map=channel_map, params=InjectorParams(),
                                        filters=InjectorFilters())
         self._recording = False
+        self._plot_timer = plot_refresh_timer(self, self.refresh_plot)
         self._rom = None                       # set by the main window via set_rom(); gates "Update Injector"
         self._definition = None                # set by the window via set_definition(); gates roles
         self._applied = False                  # apply-once guard (H1): armed by a non-raising apply
@@ -31,7 +33,7 @@ class InjectorTab(QtWidgets.QWidget):
         self.plot.addItem(self.fit_line)
 
         def _dspin(value: float, lo: float, hi: float, decimals: int) -> QtWidgets.QDoubleSpinBox:
-            box = QtWidgets.QDoubleSpinBox()
+            box = NumberBox()
             box.setDecimals(decimals); box.setRange(lo, hi); box.setValue(value)
             return box
 
@@ -76,7 +78,7 @@ class InjectorTab(QtWidgets.QWidget):
         chan_box = QtWidgets.QGroupBox("Channels")
         chan_form = QtWidgets.QFormLayout(chan_box)
         for role, cid in self.engine.channel_map.roles.items():
-            combo = QtWidgets.QComboBox(); combo.setEditable(True)
+            combo = ChoiceBox(); combo.setEditable(True)
             combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
             combo.setCurrentText(cid)
             # Rebind on activated/editingFinished, NOT per-keystroke currentTextChanged: a
@@ -116,7 +118,10 @@ class InjectorTab(QtWidgets.QWidget):
 
     def on_sample(self, sample) -> None:
         if self._recording:
+            count = len(self.engine.points)
             self.engine.accept(sample)
+            if len(self.engine.points) != count and not self._plot_timer.isActive():
+                self._plot_timer.start()
 
     def apply_params(self) -> None:
         self.engine.params = InjectorParams(stoich_afr=self.stoich_field.value(),
@@ -201,7 +206,13 @@ class InjectorTab(QtWidgets.QWidget):
 
     def _refresh_gate(self) -> None:
         missing = self.missing_roles()
-        self.update_btn.setEnabled(self._rom is not None and not missing)
+        enabled = False
+        if self._rom is not None and not missing:
+            tables = self._rom.tables
+            flow = next((tables[name] for name in self.engine.flow_table_candidates if name in tables), None)
+            latency = tables.get(self.engine.latency_table)
+            enabled = not any(table is not None and table.definition.locked for table in (flow, latency))
+        self.update_btn.setEnabled(enabled)
         if missing:
             bound = self.engine.channel_map.roles
             self._show_notes(["Configure channels — not in the loaded logger definition: "

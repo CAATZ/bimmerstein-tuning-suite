@@ -5,7 +5,7 @@ from ecueditor.core.scaling.expression import compile_expression
 from ecueditor.core.errors import ScalingError
 
 
-def _affine_coefficients(source: str) -> tuple[float, float]:
+def affine_coefficients(source: str) -> tuple[float, float]:
     """Return slope/intercept for a structurally affine expression."""
     try:
         root = ast.parse(
@@ -67,17 +67,24 @@ class Scale:
     fine_increment: float = 1.0
     coarse_increment: float = 2.0
     category: str = "Raw Value"
+    affine: tuple[float, float] | None = None
 
     def to_real(self, raw: int) -> float:
+        if self.affine is not None:
+            slope, intercept = self.affine
+            return slope * raw + intercept
         return compile_expression(self.expression).evaluate(raw)
 
     def to_raw(self, real: float) -> float:
+        if self.affine is not None:
+            slope, intercept = self.affine
+            return (real - intercept) / slope
         if self.to_byte.strip():
             return compile_expression(self.to_byte).evaluate(real)
         f = compile_expression(self.expression)
         if f.is_identity:
             return real
-        slope, intercept = _affine_coefficients(self.expression)
+        slope, intercept = affine_coefficients(self.expression)
         if slope == 0:
             raise ScalingError(f"no analytic inverse for non-linear expression {self.expression!r}; "
                                f"supply to_byte")
@@ -86,5 +93,18 @@ class Scale:
     def decimals(self) -> int:
         return len(self.format.split(".", 1)[1]) if "." in self.format else 0
 
+    @property
+    def is_hex(self) -> bool:
+        return self.format.startswith("0x")
+
+    def parse_value(self, value: str | float) -> float:
+        if self.is_hex and isinstance(value, str):
+            return int(value.strip(), 16)
+        return float(value)
+
     def format_value(self, real: float) -> str:
+        if self.is_hex:
+            value = round(real)
+            sign = "-" if value < 0 else ""
+            return f"{sign}0x{abs(value):0{len(self.format) - 2}X}"
         return f"{real:.{self.decimals()}f}"

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from importlib import metadata
 import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from typing import Any
 import zipfile
 
@@ -26,7 +26,7 @@ from ecueditor.metadata import (  # noqa: E402
     windows_numeric_version,
 )
 from scripts.collect_dependency_licenses import (  # noqa: E402
-    RUNTIME_DISTRIBUTIONS,
+    build_distributions,
     collect_dependency_licenses,
 )
 from scripts.build_nuitka_release import (  # noqa: E402
@@ -52,10 +52,12 @@ _SOURCE_SCRIPTS = (
     "packaging/ecueditor-win7.iss",
     "packaging/ecueditor.spec",
     "packaging/nuitka_entry.py",
+    "packaging/scipy_reference_titles.py",
     "packaging/build_user_manual.py",
     "scripts/__init__.py",
     "scripts/build_app_icon.py",
     "scripts/build_nuitka_release.py",
+    "scripts/scipy_references.py",
     "scripts/build_release.py",
     "scripts/collect_dependency_licenses.py",
 )
@@ -85,16 +87,6 @@ def source_files(root: Path = ROOT) -> list[Path]:
             and path.suffix.lower() not in {".pyc", ".log", ".tmp"}
         )
     return sorted(set(candidates), key=lambda path: path.relative_to(root).as_posix())
-
-
-def _reset_directory(path: Path, *, allowed_parent: Path) -> None:
-    resolved = path.resolve()
-    parent = allowed_parent.resolve()
-    if resolved == parent or parent not in resolved.parents:
-        raise RuntimeError(f"Refusing to reset path outside {parent}: {resolved}")
-    if resolved.exists():
-        shutil.rmtree(resolved)
-    resolved.mkdir(parents=True)
 
 
 def _run(command: list[str], *, env: dict[str, str] | None = None) -> None:
@@ -131,9 +123,8 @@ def _build_environment_text() -> str:
         "",
         "Python distributions:",
     ]
-    for name in RUNTIME_DISTRIBUTIONS:
-        dist = metadata.distribution(name)
-        rows.append(f"{dist.metadata.get('Name') or name}=={dist.version}")
+    for dist in build_distributions(("pyinstaller",)):
+        rows.append(f"{dist.metadata['Name']}=={dist.version}")
     return "\n".join(rows) + "\n"
 
 
@@ -183,7 +174,6 @@ def _find_iscc(explicit: Path | None) -> Path:
     candidates = [
         explicit,
         Path(os.environ["INNO_ISCC"]) if os.environ.get("INNO_ISCC") else None,
-        Path(r"C:\tmp\ECUEditor-InnoSetup6\ISCC.exe"),
         Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
         Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
     ]
@@ -254,21 +244,18 @@ def _collect_release_licenses(
     include_nuitka: bool,
     nuitka_python: Path | None,
     include_pyinstaller: bool,
-) -> None:
-    if not include_nuitka:
-        collect_dependency_licenses(output)
-        return
-    if nuitka_python is None:
-        raise ValueError("A Nuitka Python executable is required for a Nuitka build")
-    command = [
-        str(nuitka_python),
-        str(ROOT / "scripts" / "collect_dependency_licenses.py"),
-        str(output),
-    ]
+) -> dict[str, Path]:
+    paths = {}
     if include_pyinstaller:
-        command.extend(("--backend", "pyinstaller"))
-    command.extend(("--backend", "nuitka"))
-    _run(command)
+        paths["pyinstaller"] = output / "PyInstaller" if include_nuitka else output
+        collect_dependency_licenses(paths["pyinstaller"])
+    if include_nuitka:
+        if nuitka_python is None:
+            raise ValueError("A Nuitka Python executable is required for a Nuitka build")
+        paths["nuitka"] = output / "Nuitka" if include_pyinstaller else output
+        _run([str(nuitka_python), str(ROOT / "scripts" / "collect_dependency_licenses.py"),
+              str(paths["nuitka"]), "--backend", "nuitka"])
+    return paths
 
 
 def build_release(
@@ -290,14 +277,40 @@ def build_release(
     )
     if resolved_nuitka_python is not None and not resolved_nuitka_python.is_file():
         raise FileNotFoundError(resolved_nuitka_python)
+    output_root = output_root.resolve()
+    output_root.mkdir(parents=True, exist_ok=True)
+    destination = output_root / version
+    work = Path(tempfile.mkdtemp(prefix=f".build-{version}-", dir=output_root))
+    staged = work / version
+    previous = work / "previous"
+    try:
+        staged.mkdir()
+        _build_payload(build_root=work, release_dir=staged, version=version, installer=installer,
+                       iscc=iscc, include_pyinstaller=include_pyinstaller, include_nuitka=include_nuitka,
+                       resolved_nuitka_python=resolved_nuitka_python, nuitka_cache=nuitka_cache)
+        if destination.exists():
+            destination.rename(previous)
+        staged.rename(destination)
+    except BaseException:
+        if previous.exists() and not destination.exists():
+            previous.rename(destination)
+        # A competing publisher may already own the destination. Keep the backup in that case.
+        if not previous.exists():
+            shutil.rmtree(work, ignore_errors=True)
+        raise
+    shutil.rmtree(work, ignore_errors=True)
+    return destination
+
+
+def _build_payload(
+    *, build_root: Path, release_dir: Path, version: str, installer: bool,
+    iscc: Path | None, include_pyinstaller: bool, include_nuitka: bool,
+    resolved_nuitka_python: Path | None, nuitka_cache: Path | None,
+) -> None:
     nuitka_suffix = "-Nuitka"
-    release_dir = (output_root / version).resolve()
-    build_root = (ROOT / ".tmp" / f"release-{version}").resolve()
-    _reset_directory(release_dir, allowed_parent=output_root)
-    _reset_directory(build_root, allowed_parent=ROOT / ".tmp")
 
     licenses = build_root / "DEPENDENCY_LICENSES"
-    _collect_release_licenses(
+    backend_licenses = _collect_release_licenses(
         output=licenses,
         include_nuitka=include_nuitka,
         nuitka_python=resolved_nuitka_python,
@@ -317,7 +330,7 @@ def build_release(
         pyinstaller_dist = build_root / "pyinstaller-dist"
         pyinstaller_work = build_root / "pyinstaller-work"
         build_env = os.environ.copy()
-        build_env["ECUEDITOR_DEPENDENCY_LICENSES"] = str(licenses)
+        build_env["ECUEDITOR_DEPENDENCY_LICENSES"] = str(backend_licenses["pyinstaller"])
         build_env["ECUEDITOR_VERSION_FILE"] = str(version_file)
         _run([
             sys.executable,
@@ -365,7 +378,7 @@ def build_release(
             python_executable=resolved_nuitka_python,
             output_dir=build_root / "nuitka-output",
             cache_dir=(nuitka_cache or ROOT / ".tmp" / "nuitka-cache").resolve(),
-            dependency_licenses=licenses,
+            dependency_licenses=backend_licenses["nuitka"],
             environment_file=nuitka_environment,
             version=version,
         )
@@ -404,7 +417,6 @@ def build_release(
         for path in artifacts
     ]
     (release_dir / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="ascii")
-    return release_dir
 
 
 def main(argv: list[str] | None = None) -> int:

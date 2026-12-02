@@ -400,6 +400,7 @@ class ArrayTableWidget(QTableWidget):
         super().__init__(parent)
         self._loading = False
         self._editable = False
+        self.pasting_full_grid = False
         self._decimals = 3
         self._mask: np.ndarray | None = None
         self._array = np.empty((0, 0), dtype=float)
@@ -1034,6 +1035,8 @@ class ArrayTableWidget(QTableWidget):
 
     def _axis_label_candidates(self, column: int) -> list[str]:
         preferred = self._x_labels[column] if column < len(self._x_labels) else ""
+        if self._x_formatter is not None:
+            return [preferred]
         candidates = [preferred]
         if self._x_values is not None and column < len(self._x_values):
             candidates.extend(self._short_axis_candidates(float(self._x_values[column])))
@@ -1299,13 +1302,13 @@ class ArrayTableWidget(QTableWidget):
         coordinates = self._selected_coordinates()
         if not coordinates:
             return ""
-        rows = sorted({row for row, _column in coordinates})
-        columns = sorted({column for _row, column in coordinates})
+        rows, columns = zip(*coordinates)
+        column_range = range(min(columns), max(columns) + 1)
         selected = set(coordinates)
         lines = [f"[Selection{dimension}]"]
-        for row in rows:
+        for row in range(min(rows), max(rows) + 1):
             tokens = []
-            for column in columns:
+            for column in column_range:
                 item = self.item(row, column)
                 tokens.append(
                     item.text() if (row, column) in selected and item is not None else "x"
@@ -1366,8 +1369,6 @@ class ArrayTableWidget(QTableWidget):
         tail = tail.lstrip("\t ")
         if tail:
             body.insert(0, tail)
-        selected = self._selected_coordinates()
-        anchor = min(selected, default=(0, 0))
         proposed = self._array.copy()
         touched: list[tuple[int, int]] = []
 
@@ -1381,7 +1382,9 @@ class ArrayTableWidget(QTableWidget):
             touched.append((row, column))
 
         if header.startswith("[Selection") or not header.startswith("[Table"):
-            row0, column0 = anchor
+            selected = self._selected_coordinates()
+            row0 = min((row for row, _ in selected), default=0)
+            column0 = min((column for _, column in selected), default=0)
             for row_offset, line in enumerate(body):
                 for column_offset, token in enumerate(line.split("\t")):
                     place(row0 + row_offset, column0 + column_offset, token)
@@ -1421,8 +1424,12 @@ class ArrayTableWidget(QTableWidget):
         if not unique:
             return 0
         before = self._array.copy()
-        if not self._commit_values(proposed, unique):
-            return 0
+        self.pasting_full_grid = len(unique) == self._array.size
+        try:
+            if not self._commit_values(proposed, unique):
+                return 0
+        finally:
+            self.pasting_full_grid = False
         if np.array_equal(self._array, before):
             return 0
         mask = np.zeros(self._array.shape, dtype=bool)
@@ -1539,7 +1546,7 @@ class _ColorRamp(QWidget):
         super().__init__(parent)
         self.colormap = "rainbow"
         self.difference = False
-        self.setMinimumSize(120, 10)
+        self.setMinimumSize(12, 10)
         self.setMaximumHeight(10)
 
     def paintEvent(self, _event) -> None:
@@ -1567,7 +1574,7 @@ class ArrayLegend(QWidget):
         super().__init__(parent)
         self._table: ArrayTableWidget | None = None
         self.setObjectName("mapStudioLegend")
-        layout = QHBoxLayout(self)
+        self._legend_layout = layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 4, 10, 5)
         layout.setSpacing(7)
         self.minimum_label = QLabel("0")
@@ -1600,7 +1607,23 @@ class ArrayLegend(QWidget):
         self.palette_label.setText(
             "CHANGES" if self._table.difference else self._table.colormap.upper()
         )
+        self.setToolTip(self.palette_label.text())
+        self._fit_labels()
         self.ramp.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_labels()
+
+    def _fit_labels(self) -> None:
+        layout = self._legend_layout
+        margins = layout.contentsMargins()
+        label_width = sum(
+            label.sizeHint().width()
+            for label in (self.minimum_label, self.maximum_label, self.palette_label)
+        )
+        needed = margins.left() + margins.right() + layout.spacing() * 3
+        self.palette_label.setVisible(self.width() >= needed + label_width + self.ramp.minimumWidth())
 
 
 class TableZoomControls(QWidget):

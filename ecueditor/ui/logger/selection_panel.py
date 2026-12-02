@@ -2,10 +2,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any, Sequence
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QGroupBox, QVBoxLayout, QWidget,
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import (QComboBox, QGroupBox, QHeaderView, QVBoxLayout, QWidget,
                                QTableWidget, QTableWidgetItem)
 
+from ecueditor.ui.design.inputs import ChoiceBox
 from ecueditor.core.loggerdef.channel import LoggerChannel
 
 
@@ -22,7 +23,14 @@ class _CheckboxList(QGroupBox):
     def __init__(self, title: str) -> None:
         super().__init__(title)
         self._table = QTableWidget(0, 6)
-        self._table.setHorizontalHeaderLabels(["", "Parameter", "Units", "Data", "Graph", "Dash"])
+        labels = ["Poll", "Parameter", "Units", "Data", "Graph", "Dash"]
+        self._table.setHorizontalHeaderLabels(labels)
+        header = self._table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        metrics = header.fontMetrics()
+        for column in (0, 3, 4, 5):
+            self._table.setColumnWidth(column, metrics.horizontalAdvance(labels[column]) + 16)
+        self._table.setColumnWidth(2, metrics.horizontalAdvance("mg/stroke") + 28)
         self._table.verticalHeader().setVisible(False)
         self._rows: dict[str, tuple[QTableWidgetItem, QComboBox | None, dict[str, QTableWidgetItem]]] = {}
         self._units_enabled = True
@@ -47,10 +55,12 @@ class _CheckboxList(QGroupBox):
             chk.setCheckState(Qt.CheckState.Unchecked)
             chk.setData(Qt.ItemDataRole.UserRole, ch.id)
             self._table.setItem(r, 0, chk)
-            self._table.setItem(r, 1, QTableWidgetItem(ch.name))
+            name = QTableWidgetItem(ch.name)
+            name.setToolTip(ch.name)
+            self._table.setItem(r, 1, name)
             conv = getattr(ch, "conversion", None)
             units = conv.units if conv is not None else getattr(ch, "units", "")
-            combo = QComboBox()
+            combo = ChoiceBox()
             conversions = getattr(ch, "conversions", ()) or (() if conv is None else (conv,))
             available_units = list(dict.fromkeys(
                 conversion.units for conversion in conversions
@@ -88,15 +98,20 @@ class _CheckboxList(QGroupBox):
 
     def check(self, channel_id: str, checked: bool = True) -> None:
         chk, _, _ = self._rows[channel_id]
-        chk.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        if self._units_enabled:
+            chk.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
 
     def selected_ids(self) -> list[str]:
         return [cid for cid, (chk, _, _) in self._rows.items()
                 if chk.checkState() == Qt.CheckState.Checked]
 
     def unselect_all(self) -> None:
-        for chk, _, _ in self._rows.values():
+        if not self._units_enabled:
+            return
+        for chk, _, views in self._rows.values():
             chk.setCheckState(Qt.CheckState.Unchecked)
+            for view in views.values():
+                view.setCheckState(Qt.CheckState.Unchecked)
 
     def units_for(self, channel_id: str) -> str | None:
         _chk, combo, _views = self._rows.get(channel_id, (None, None, None))
@@ -112,10 +127,15 @@ class _CheckboxList(QGroupBox):
 
     def set_units_enabled(self, enabled: bool) -> None:
         self._units_enabled = enabled
-        for _chk, combo, _views in self._rows.values():
+        was_blocked = self._table.blockSignals(True)
+        for chk, combo, _views in self._rows.values():
+            flags = Qt.ItemFlag.ItemIsUserCheckable
+            chk.setFlags(flags | Qt.ItemFlag.ItemIsEnabled if enabled else flags)
+            chk.setToolTip("" if enabled else "Stop file logging to change recorded channels")
             if combo is not None:
                 combo.setEnabled(enabled)
                 combo.setToolTip("" if enabled else "Stop file logging to change units")
+        self._table.blockSignals(was_blocked)
 
     def view_ids(self, view: str) -> list[str]:
         return [cid for cid, (_chk, _combo, views) in self._rows.items()
@@ -136,6 +156,7 @@ class ParameterSelectionPanel(QWidget):
         self._parameters = _CheckboxList("Parameters")
         self._switches = _CheckboxList("Switches")
         self._externals = _CheckboxList("External")
+        self._externals.hide()
         lay = QVBoxLayout(self)
         for pane in (self._parameters, self._switches, self._externals):
             pane.changed.connect(self.selectionChanged)
@@ -144,6 +165,14 @@ class ParameterSelectionPanel(QWidget):
     @property
     def _panes(self) -> tuple[_CheckboxList, ...]:
         return (self._parameters, self._switches, self._externals)
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        table = self._parameters._table
+        controls = sum(table.columnWidth(i) for i in (0, 2, 3, 4, 5))
+        name_and_margins = table.fontMetrics().horizontalAdvance("Knock Adaptation Table") + 52
+        hint.setWidth(controls + name_and_margins)
+        return hint
 
     def set_channels(self, channels: Sequence[LoggerChannel]) -> None:
         self._parameters.set_channels(channels)
@@ -154,6 +183,7 @@ class ParameterSelectionPanel(QWidget):
     def set_externals(self, items: Sequence[Any]) -> None:
         # ExternalDataItem-shaped rows (duck-typed .id/.name/.units) per INTERFACES.md
         self._externals.set_channels(items)
+        self._externals.setVisible(bool(items))
 
     def check(self, channel_id: str, checked: bool = True) -> None:
         for pane in self._panes:

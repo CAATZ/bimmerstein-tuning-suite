@@ -1,8 +1,8 @@
 """Grid-backed table frame: header, verbs, axis band, rotated Y caption, legend (spec §5)."""
 from __future__ import annotations
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy
 from PySide6.QtGui import QPainter
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QRect, QSize
 from ecueditor.ui.design.theme_manager import current_theme
 from ecueditor.ui.design.fonts import numeric_font
 from ecueditor.ui.editor.table_model import TableGridModel
@@ -31,18 +31,20 @@ def _needs_transpose(table) -> bool:
 class _RotatedLabel(QWidget):
     def __init__(self, text: str, parent=None) -> None:
         super().__init__(parent); self._text = text
-        self.setMinimumWidth(18)
+        self.setToolTip(text)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
 
     def text(self) -> str: return self._text
-    def sizeHint(self) -> QSize: return QSize(18, 80)
+    def sizeHint(self) -> QSize: return QSize(self.fontMetrics().height() + 4, 80)
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
         p.setPen(Qt.GlobalColor.gray)
-        p.translate(self.width() / 2 + 4, self.height() / 2)
+        p.translate(0, self.height())
         p.rotate(-90)
-        rect = p.fontMetrics().boundingRect(self._text)
-        p.drawText(-rect.width() // 2, rect.height() // 3, self._text)
+        bounds = QRect(0, 0, self.height(), self.width())
+        text = p.fontMetrics().elidedText(self._text, Qt.TextElideMode.ElideRight, bounds.width())
+        p.drawText(bounds, Qt.AlignmentFlag.AlignCenter, text)
         p.end()
 
 
@@ -73,6 +75,7 @@ class GridTableFrame(QWidget):
         self._range_label.setStyleSheet(f"color: {current_theme().text_dim};")
         band.addWidget(self._x_label); band.addStretch(1); band.addWidget(self._range_label)
         self._band_host = QWidget(); self._band_host.setLayout(band)
+        self._band_host.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._band_host.setToolTip(self._range_label.text())
 
         # --- rotated Y caption ---
@@ -109,7 +112,7 @@ class GridTableFrame(QWidget):
             if not self._band_host.isHidden()
             else QSize(0, 0)
         )
-        header_hint = self.header.sizeHint()
+        header_hint = self.header.natural_size_hint()
         menubar_hint = self.menubar.sizeHint()
         legend_hint = self.legend.sizeHint()
         middle_width = y_hint.width() + grid_hint.width()

@@ -20,26 +20,20 @@ from ecueditor.metadata import (  # noqa: E402
     WINDOWS_APP_STEM,
     windows_numeric_version,
 )
-from scripts.collect_dependency_licenses import (  # noqa: E402
-    NUITKA_BUILD_DISTRIBUTIONS,
-    RUNTIME_DISTRIBUTIONS,
-)
 
 
 _ENVIRONMENT_PROBE = """
 import json
-from importlib import metadata
 import platform
 import sys
+from scripts.collect_dependency_licenses import build_distributions
 
-names = json.loads(sys.argv[1])
 print(json.dumps({
     "platform": platform.platform(),
     "python": sys.version,
     "distributions": [
-        [metadata.distribution(name).metadata.get("Name") or name,
-         metadata.distribution(name).version]
-        for name in names
+        [dist.metadata["Name"], dist.version]
+        for dist in build_distributions(("nuitka",))
     ],
 }))
 """
@@ -50,13 +44,11 @@ def nuitka_environment_text(
     *,
     version: str = __version__,
 ) -> str:
-    distributions = (*RUNTIME_DISTRIBUTIONS, *NUITKA_BUILD_DISTRIBUTIONS)
     completed = subprocess.run(
         [
             str(python_executable),
             "-c",
             _ENVIRONMENT_PROBE,
-            json.dumps(distributions),
         ],
         cwd=ROOT,
         check=True,
@@ -113,11 +105,13 @@ def nuitka_command(
         "--msvc=latest",
         "--assume-yes-for-downloads",
         "--enable-plugin=pyside6",
+        f"--user-plugin={ROOT / 'packaging' / 'scipy_reference_titles.py'}",
         "--include-package=ecueditor",
         "--include-package=scipy._external.array_api_compat.numpy",
         "--windows-console-mode=disable",
         "--include-windows-runtime-dlls=yes",
-        f"--include-data-dir={ROOT / 'resources'}=resources",
+        f"--include-data-dir={ROOT / 'resources' / 'icons'}=resources/icons",
+        f"--include-data-dir={ROOT / 'resources' / 'fonts'}=resources/fonts",
         f"--include-data-dir={dependency_licenses}=DEPENDENCY_LICENSES",
         f"--windows-icon-from-ico={ROOT / 'resources' / 'icons' / 'app.ico'}",
         f"--output-filename={WINDOWS_APP_STEM}.exe",
@@ -141,7 +135,7 @@ def _copy_public_plugins(destination: Path) -> None:
     if not source.is_dir():
         return
     for plugin in source.glob("*.py"):
-        if plugin.name.startswith(("_", "demo")):
+        if plugin.name.startswith("_"):
             continue
         shutil.copy2(plugin, destination / plugin.name)
 

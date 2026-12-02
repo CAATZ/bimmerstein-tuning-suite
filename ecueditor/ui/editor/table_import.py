@@ -3,11 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPushButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from ecueditor.core.errors import ECUEditorError
+from ecueditor.ui.design.inputs import ChoiceBox
+from ecueditor.core.errors import ECUEditorError, NoMatchingRomError
 from ecueditor.core.rom.image import RomImage
 from ecueditor.core.rom.table_import import (
     ImportPreview, import_candidates, preview_import, table_view, validated_proposal,
@@ -34,8 +35,8 @@ class TableImportDialog(QDialog):
         layout.addWidget(note)
         donor_row = QHBoxLayout()
         donor_row.addWidget(QLabel('Donor BIN'))
-        self.donor_combo = QComboBox()
-        self.donor_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.donor_combo = ChoiceBox()
+        self.donor_combo.setSizeAdjustPolicy(ChoiceBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.donor_combo.setMinimumContentsLength(18)
         donor_row.addWidget(self.donor_combo, 1)
         self.browse_button = QPushButton('Open donor BIN…')
@@ -46,15 +47,15 @@ class TableImportDialog(QDialog):
         self.search = QLineEdit()
         self.search.setPlaceholderText('Find donor calibration')
         self.search.textChanged.connect(self._filter_candidates)
-        self.table_combo = QComboBox()
-        self.table_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.table_combo = ChoiceBox()
+        self.table_combo.setSizeAdjustPolicy(ChoiceBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.table_combo.setMinimumContentsLength(22)
         self.table_combo.currentIndexChanged.connect(self.refresh_preview)
         calibration_row.addWidget(self.search, 1)
         calibration_row.addWidget(self.table_combo, 2)
         layout.addLayout(calibration_row)
         mode_row = QHBoxLayout()
-        self.mode_combo = QComboBox()
+        self.mode_combo = ChoiceBox()
         self.mode_combo.addItem('Values + axes', 'axes')
         self.mode_combo.addItem('Keep current axes (resample)', 'resample')
         self.mode_combo.currentIndexChanged.connect(self.refresh_preview)
@@ -110,8 +111,17 @@ class TableImportDialog(QDialog):
         if not path:
             return
         try:
-            # No force-definition fallback: import requires both images to match normally.
-            donor = RomImage.open(path, self.services.library, settings=self.services.settings)
+            try:
+                donor = RomImage.open(path, self.services.library, settings=self.services.settings)
+            except NoMatchingRomError as exc:
+                if not exc.choices:
+                    raise
+                from ecueditor.ui.dialogs.force_load_dialog import ForceLoadDialog
+                chooser = ForceLoadDialog(exc.choices, self, multiple_matches=True)
+                if not chooser.exec() or not chooser.selected_xmlid():
+                    return
+                donor = RomImage.open(path, self.services.library, settings=self.services.settings,
+                                      selected_xmlid=chooser.selected_xmlid())
         except (OSError, ValueError, ECUEditorError) as exc:
             QMessageBox.warning(self, 'Donor BIN Unavailable', str(exc))
             return

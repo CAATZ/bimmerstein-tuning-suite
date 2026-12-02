@@ -6,17 +6,19 @@ from typing import Callable, Sequence
 
 from PySide6.QtCore import Qt, QSignalBlocker, Signal
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QHBoxLayout, QLabel,
-                               QMainWindow, QMenuBar, QMessageBox, QPushButton, QStatusBar,
+from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QHBoxLayout, QLabel,
+                               QMainWindow, QMenuBar, QMessageBox, QPushButton, QScrollArea, QStatusBar,
                                QVBoxLayout, QWidget)
 
+from ecueditor.ui.design.inputs import ChoiceBox
 from ecueditor.core.comms.transport.base import list_ports
 from ecueditor.core.dyno.profile import CarProfile
 from ecueditor.core.dyno.run import VEHICLE_SPEED
-from ecueditor.core.errors import ECUEditorError
+from ecueditor.core.errors import ECUEditorError, ScalingError
+from ecueditor.core.loggerdef.channel import conversion_transform
 from ecueditor.core.settings import EditorSettings, save_settings
 from ecueditor.metadata import PRODUCT_NAME
-from ecueditor.ui.logger.controller import LoggerController
+from ecueditor.ui.logger.controller import ConnectionAttempt, LoggerController
 from ecueditor.ui.logger.profile import apply_profile, load_profile, profile_from_panel, save_profile
 from ecueditor.ui.logger.selection_panel import ParameterSelectionPanel
 from ecueditor.ui.logger.switch_trigger import SwitchTriggeredLogger
@@ -50,9 +52,21 @@ class LoggerWindow(QMainWindow):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle(f"{PRODUCT_NAME} — Logger")
         self._definition = definition
+        self._display_conversions = {
+            channel.id: channel.conversion for channel in getattr(definition, "channels", [])
+        }
+        self._original_conversions = dict(self._display_conversions)
         self._controller_factory = controller_factory
         self._port_lister = port_lister
         self._controller: LoggerController | None = None
+        self._attempt: ConnectionAttempt | None = None
+        self._closing = False
+        application = QApplication.instance()
+        if application is not None:
+            application.aboutToQuit.connect(self._shutdown)
+        self._unavailable: dict[str, tuple[str | None, set[str]]] = {}
+        self._last_ecu = ""
+        self._waiting_for_sample = False
         self._controller_error = False
         self._disconnect_in_progress = False
         self._settings = settings
@@ -79,8 +93,8 @@ class LoggerWindow(QMainWindow):
         self.action_set_log_dir.triggered.connect(self._set_log_directory)
         row.addWidget(menubar)
 
-        self.port_combo = QComboBox()
-        self.poll_mode_combo = QComboBox()
+        self.port_combo = ChoiceBox()
+        self.poll_mode_combo = ChoiceBox()
         self.poll_mode_combo.addItem("Auto (fast batch)", "auto")
         self.poll_mode_combo.addItem("Compatible", "memory")
         self.poll_mode_combo.setToolTip(
@@ -110,7 +124,6 @@ class LoggerWindow(QMainWindow):
         #     LoggerDefinition.parameters()/switches() contract) ---
         self.selection_panel = ParameterSelectionPanel()
         params, switches = self._split_channels(definition)
-        self._switch_channels = list(switches)
         self.selection_panel.set_channels(params)
         self.selection_panel.set_switches(switches)
         dock = QDockWidget("Selection")
@@ -132,8 +145,23 @@ class LoggerWindow(QMainWindow):
             "rec": Chip("", "danger"),
         }
         self._chips["rec"].hide()
-        for c in self._chips.values():
-            sb.addWidget(c)
+        chip_row = QWidget()
+        chip_layout = QHBoxLayout(chip_row)
+        chip_layout.setContentsMargins(0, 0, 0, 0)
+        for chip in self._chips.values():
+            chip_layout.addWidget(chip)
+        chip_layout.addStretch(1)
+        strip = QScrollArea()
+        strip.setFrameShape(QScrollArea.Shape.NoFrame)
+        strip.setWidgetResizable(True)
+        strip.setWidget(chip_row)
+        strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        def fit_chip_height(_low=0, high=0):
+            strip.setFixedHeight(chip_row.sizeHint().height() +
+                                 (strip.horizontalScrollBar().sizeHint().height() if high else 0))
+        strip.horizontalScrollBar().rangeChanged.connect(fit_chip_height)
+        fit_chip_height()
+        sb.addWidget(strip, 1)
         self.setStatusBar(sb)
 
         self.refresh_ports()
@@ -149,7 +177,7 @@ class LoggerWindow(QMainWindow):
         self.dashboard_tab = DashboardTab()
         self.dashboard_tab.set_settings(settings)
         self.log_controls = LogControlsBar()
-        self.log_controls.set_switch_channels(self._switch_channels)   # fill the switch-trigger combo
+        self.log_controls.set_switch_channels(switches)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.data_tab, "Data")
         self.tabs.addTab(self.graph_tab, "Graph")
@@ -168,10 +196,13 @@ class LoggerWindow(QMainWindow):
         self.dyno_tab = DynoTab()
         self.dyno_tab.set_profiles(list(profiles))
         self.dyno_tab.set_speed_units_kmh(_speed_units_kmh(definition))
-        self.tabs.addTab(self.dyno_tab, "Dyno")
+        self._add_scrollable_tab(self.dyno_tab, "Dyno")
         self.analysis_tabs = build_analysis_tabs(ChannelMap.ms41_defaults(), definition)
         for tab in self.analysis_tabs:
-            self.tabs.addTab(tab, tab.title)
+            tab.plot.setMinimumWidth(tab.plot.fontMetrics().horizontalAdvance("0") * 40)
+            self._add_scrollable_tab(tab, tab.title)
+        from ecueditor.ui.logger.plot_export import configure_plot_dialogs
+        configure_plot_dialogs(self)
         self._failed_analysis_tabs: set[int] = set()   # id(tab) already logged (once per tab, H10)
 
         from ecueditor.ui.logger.overlay import LiveOverlayBridge
@@ -203,8 +234,8 @@ class LoggerWindow(QMainWindow):
         self.action_toggle_panel = _act("Toggle Selection Panel", "F11",
                                         lambda: self.selection_dock.setVisible(
                                             not self.selection_dock.isVisible()))
-        self.action_cycle_style = _act("Cycle Gauge/Graph Style", "F12",
-                                       self._cycle_style)
+        self.action_cycle_style = _act("Cycle Gauge Style", "F12",
+                                       self.dashboard_tab.cycle_gauge_style)
 
         self.selection_panel.selectionChanged.connect(self._on_selection_changed)
         if settings is not None and settings.logger_selections:
@@ -229,6 +260,21 @@ class LoggerWindow(QMainWindow):
                     for cid in survivors:
                         self.selection_panel.set_view_checked(cid, view, cid in ids)
         self._on_selection_changed()
+        area = self.screen().availableGeometry()
+        self.resize(min(1280, area.width() - 32), min(800, area.height() - 64))
+        dock_width = min(self.width() * 2 // 5, self.selection_panel.sizeHint().width())
+        self.resizeDocks([dock], [dock_width], Qt.Orientation.Horizontal)
+
+    def _add_scrollable_tab(self, tab, title):
+        content = QWidget()
+        content.setLayout(tab.layout())
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scroll)
+        self.tabs.addTab(tab, title)
 
     def chip(self, name: str) -> Chip:
         return self._chips[name]
@@ -238,11 +284,6 @@ class LoggerWindow(QMainWindow):
         chip.setText(text)
         if kind is not None:
             chip.set_kind(kind)
-
-    def _cycle_style(self) -> None:
-        # F12 cycles gauge styles only (C9): combine/split for the Graph tab stays on its own
-        # button, uncoupled from this shortcut.
-        self.dashboard_tab.cycle_gauge_style()
 
     @staticmethod
     def _split_channels(definition):
@@ -265,14 +306,43 @@ class LoggerWindow(QMainWindow):
     def _on_selection_changed(self) -> None:
         # Route per-view flags immediately and atomically replace the live engine poll set.
         panel = self.selection_panel
+        selected_conversions = {
+            channel.id: channel.conversion
+            for channel in self._channels_for(set(self._original_conversions))
+        }
+        try:
+            for channel_id, target in selected_conversions.items():
+                conversion_transform(self._display_conversions.get(channel_id), target)
+        except ScalingError as exc:
+            with QSignalBlocker(panel):
+                for channel_id, prior in self._display_conversions.items():
+                    if prior is not None and panel.units_for(channel_id) is not None:
+                        panel.set_units(channel_id, prior.units)
+            self.statusBar().showMessage(f"Could not change units: {exc}", 10000)
+            return
+        self._display_conversions = selected_conversions
+        self.dyno_tab.set_speed_conversion(
+            self._original_conversions.get(VEHICLE_SPEED),
+            selected_conversions.get(VEHICLE_SPEED),
+        )
         self.data_tab.set_channels(self._channels_for(set(panel.view_ids("livedata"))))
         self.graph_tab.set_channels(self._channels_for(set(panel.view_ids("graph"))))
         self.dashboard_tab.set_channels(self._channels_for(set(panel.view_ids("dash"))))
+        self._update_polling()
+
+    def _poll_ids(self) -> list[str]:
+        ids = self.selection_panel.selected_ids()
+        trigger = self.log_controls.switch_combo.currentText()
+        if self.log_controls.switch_trigger_check.isChecked() and trigger and trigger not in ids:
+            ids.append(trigger)
+        return ids
+
+    def _update_polling(self) -> None:
         if self._controller is not None and self._controller.is_running:
             self._controller.update_selection(
-                panel.selected_ids(),
+                self._poll_ids(),
                 poll_mode=self.poll_mode_combo.currentData() or "auto",
-                units=panel.units_map(),
+                units=self.selection_panel.units_map(),
             )
             self._show_selection_report()
 
@@ -292,14 +362,28 @@ class LoggerWindow(QMainWindow):
         return self._controller is not None and self._controller.is_running
 
     def connect_clicked(self) -> None:
-        if self.is_connected:
+        if self.is_connected or self._attempt is not None:
             return
-        port = self.port_combo.currentText()
-        try:
-            self._controller = self._controller_factory(port)
-        except ECUEditorError as exc:      # real transport/protocol factories raise on open/init
-            self.statusBar().showMessage(f"Connect failed: {exc}", 5000)
+        self.connect_button.setEnabled(False)
+        self._set_chip("conn", "Connecting…", "info")
+        self._attempt = ConnectionAttempt(self._controller_factory, self.port_combo.currentText(), self)
+        self._attempt.finished.connect(self._connection_ready)
+        self._attempt.start()
+
+    def _connection_ready(self) -> None:
+        attempt = self._attempt
+        if attempt is None:
+            return
+        self._attempt = None
+        self._controller = attempt.controller
+        attempt.deleteLater()
+        if self._closing:
+            self.close()
+            return
+        if self._controller is None:
+            self.statusBar().showMessage(f"Connect failed: {attempt.error}", 5000)
             self._set_chip("conn", "● Error", "warn")
+            self.connect_button.setEnabled(True)
             return
         self._controller.started.connect(self._on_started)
         self._controller.statsUpdated.connect(self._on_stats)
@@ -310,7 +394,7 @@ class LoggerWindow(QMainWindow):
         self._controller_error = False
         try:
             self._controller.start(
-                self.selection_panel.selected_ids(),
+                self._poll_ids(),
                 poll_mode=self.poll_mode_combo.currentData() or "auto",
                 units=self.selection_panel.units_map(),
             )
@@ -324,9 +408,25 @@ class LoggerWindow(QMainWindow):
             return
         self.connect_button.setEnabled(False)
         self.disconnect_button.setEnabled(True)
-        self._set_chip("conn", "● Connected", "ok")
+        self._set_chip("conn", "● Connected · waiting for sample", "ok")
 
     def _on_started(self, ecu_id: str) -> None:
+        self.statusBar().clearMessage()
+        if self._last_ecu:
+            self.data_tab.set_channels([])
+            self.dashboard_tab.set_channels([])
+            self.graph_tab.set_channels([])
+            self.dyno_tab.begin_session()
+            for tab in self.analysis_tabs:
+                try:
+                    tab.reset()
+                except (Exception, SystemExit) as exc:
+                    tab.setEnabled(False)
+                    _log.warning("Could not reset %s for the new connection: %s", tab.title, exc)
+        self._waiting_for_sample = True
+        self._last_ecu = ecu_id or "Unknown"
+        self._set_chip("rate", "— Hz")
+        self._set_chip("polls", "0 polls · 0 err")
         self._set_chip("ecu", f"ECU {ecu_id}", "info")   # blue (mockup); M Red reserved for alarm/REC
         self._show_selection_report()
         # Refine the panes to channels resolvable for the live ECU-ID, PRESERVING the user's
@@ -337,10 +437,24 @@ class LoggerWindow(QMainWindow):
             units_snapshot = self.selection_panel.units_map(checked)
             view_snapshot = {view: set(self.selection_panel.view_ids(view))
                              for view in ("livedata", "graph", "dash")}
-            resolved = self._definition.for_ecu(ecu_id)
+            for cid, (unit, views) in self._unavailable.items():
+                checked.add(cid)
+                if unit is not None:
+                    units_snapshot[cid] = unit
+                for view in views:
+                    view_snapshot[view].add(cid)
+            resolved = list(self._definition.for_ecu(ecu_id))
+            supported = {c.id for c in resolved}
+            self._unavailable = {
+                cid: (units_snapshot.get(cid), {v for v, ids in view_snapshot.items() if cid in ids})
+                for cid in checked - supported
+            }
             params = [c for c in resolved if not getattr(c, "is_switch", False)]
             switches = [c for c in resolved if getattr(c, "is_switch", False)]
-            self._switch_channels = list(switches)
+            if self._csv.is_active and checked - supported:
+                self._stop_csv()
+                self.statusBar().showMessage("Recording stopped because the ECU channel list changed.", 10000)
+            self.selection_panel.set_units_enabled(True)
             self.selection_panel.set_channels(params)
             self.selection_panel.set_switches(switches)
             self.log_controls.set_switch_channels(switches)
@@ -375,11 +489,14 @@ class LoggerWindow(QMainWindow):
                 for view, ids in view_snapshot.items():
                     for cid in survivors:
                         self.selection_panel.set_view_checked(cid, view, cid in ids)
+            self.selection_panel.set_units_enabled(not self._csv.is_active)
         self._on_selection_changed()
         # (spec §9.2/C4) feed the CAL chip. getattr-guarded: production always has a controller
         # here (started fires only after connect_clicked builds it), but tests drive _on_started
         # directly with _controller still None -> "" -> "—".
         self.set_cal_id(getattr(self._controller, "cal_id", "") or "—")
+        if self._unavailable:
+            self.statusBar().showMessage("Unavailable on this ECU: " + ", ".join(sorted(self._unavailable)), 10000)
         self.connected.emit(ecu_id)
 
     def _show_selection_report(self) -> None:
@@ -428,20 +545,35 @@ class LoggerWindow(QMainWindow):
         ]
 
     def _start_csv(self, infix: str, absolute: bool) -> None:
-        self._csv.start(self._selected_channels(), absolute_time=absolute, name_infix=infix)
+        try:
+            self._csv.start(self._selected_channels(), absolute_time=absolute, name_infix=infix)
+        except OSError as exc:
+            self._stop_csv()
+            self._report_csv_error(exc)
+            return
         self._set_chip("rec", f"● REC {self._csv.current_filename()}", "danger")
         self._chips["rec"].show()
 
     def _stop_csv(self) -> None:
-        self._csv.stop()
-        self._chips["rec"].hide()
-        self._chips["rec"].setText("")
+        try:
+            self._csv.stop()
+        except OSError as exc:
+            self._report_csv_error(exc)
+        self._on_csv_state_changed(False, "")
+
+    def _report_csv_error(self, error: OSError) -> None:
+        self._switch_logger.disarm()
+        self.log_controls.switch_trigger_check.setChecked(False)
+        self.statusBar().showMessage(f"File logging failed: {error}", 5000)
 
     def _on_csv_state_changed(self, active: bool, filename: str) -> None:
         self.log_controls.set_logging(active)
         self.selection_panel.set_units_enabled(not active)
+        self.action_unselect_all.setEnabled(not active)
+        self.action_load_profile.setEnabled(not active)
         if active:
             self._set_chip("rec", f"REC {filename}", "danger")
+            self.chip("rec").setToolTip("Recording: " + ", ".join(self.selection_panel.selected_ids()))
             self._chips["rec"].show()
         else:
             self._chips["rec"].hide()
@@ -454,6 +586,7 @@ class LoggerWindow(QMainWindow):
             self._switch_logger.arm(switch_id=switch_id,
                                     absolute_time=self.log_controls.absolute_time_check.isChecked(),
                                     name_infix=self.log_controls.name_infix_edit.text())
+        self._update_polling()
 
     # --- File menu: profiles + CSV directory (Phase 8c) ---
     def _load_profile(self) -> None:
@@ -462,14 +595,10 @@ class LoggerWindow(QMainWindow):
             return
         try:
             profile = load_profile(path)
-        except (ET.ParseError, OSError) as exc:     # malformed/non-profile XML (review #3)
+        except (ET.ParseError, OSError, ValueError) as exc:
             QMessageBox.warning(self, "Load Profile", f"Could not load profile: {exc}")
             return
-        # Debounce (review #1, same class as _on_started's repopulate and the construction-time
-        # restore): apply_profile's per-entry check() + set_view_checked() calls each fire
-        # selectionChanged -> _on_selection_changed (a full three-tab rebuild). Block every
-        # pane's table signals across the apply so the single _on_selection_changed() call
-        # below does the one real rebuild instead of ~4N redundant ones.
+        # Refresh the views once after restoring every profile entry.
         with contextlib.ExitStack() as stack:
             for pane in self.selection_panel._panes:
                 stack.enter_context(QSignalBlocker(pane))
@@ -490,7 +619,10 @@ class LoggerWindow(QMainWindow):
         profile = profile_from_panel(self.selection_panel,
                                      port=self.port_combo.currentText() or None,
                                      logfile_dir=str(self._csv.out_dir))
-        save_profile(path, profile)
+        try:
+            save_profile(path, profile)
+        except OSError as exc:
+            QMessageBox.warning(self, "Save Profile", f"Could not save profile: {exc}")
 
     def _set_log_directory(self) -> None:
         directory = QFileDialog.getExistingDirectory(self, "Set Log Directory")
@@ -499,21 +631,34 @@ class LoggerWindow(QMainWindow):
         self._csv.out_dir = directory
         if self._settings is not None:
             self._settings.logger_csv_dir = directory
-            save_settings(self._settings)
+            try:
+                save_settings(self._settings)
+            except OSError as exc:
+                self.statusBar().showMessage(f"Could not save the log directory preference: {exc}", 5000)
 
     def _dispatch_sample(self, sample) -> None:
-        # runs on the UI thread (queued from the controller) — safe to touch widgets
+        sender = self.sender()
+        if isinstance(sender, LoggerController) and sender is not self._controller:
+            return
+        if self._waiting_for_sample:
+            self._waiting_for_sample = False
+            self._set_chip("conn", "● Connected", "ok")
+        # Capture-time metadata prevents a queued old-unit sample being relabeled after a switch.
+        original_sample = sample.converted(
+            self._original_conversions, defaults=self._display_conversions,
+        )
+        sample = sample.converted(self._display_conversions)
         self.data_tab.update_sample(sample)
         self.graph_tab.update_sample(sample)
         self.dashboard_tab.update_sample(sample)
-        self.dyno_tab.on_sample(sample)          # dyno capture (Phase 6b)
+        self.dyno_tab.on_sample(original_sample)  # captures keep original definition units
         for tab in self.analysis_tabs:           # analysis engines gate/skip internally (Phase 6b)
             # Third-party engine isolation (final-review Important #1): a plugin's accept()/
             # result() raising here must not starve the CSV writer/overlay below (H10). Rich
             # first-party tabs (data/graph/dashboard/dyno) above stay unguarded -- this mirrors
             # the build-time per-entry isolation in mount.py (commit d98e8be).
             try:
-                tab.on_sample(sample)
+                tab.on_sample(original_sample)
             except (Exception, SystemExit) as exc:
                 key = id(tab)
                 if key not in self._failed_analysis_tabs:
@@ -524,11 +669,18 @@ class LoggerWindow(QMainWindow):
         # sample to the active manual _csv session (its trailing write); armed, it start/stops
         # _csv on the switch crossing and writes. Calling self._csv.on_sample here too would
         # double every row (final-review C1).
-        self._switch_logger.on_sample(sample)
-        self.overlay.on_sample(sample)           # live overlay onto editor tables
+        try:
+            self._switch_logger.on_sample(sample)
+        except OSError as exc:
+            self._stop_csv()
+            self._report_csv_error(exc)
+        self.overlay.on_sample(original_sample)  # table axes keep original definition units
 
     def disconnect_clicked(self) -> None:
         self._controller_error = False
+        self.log_controls.switch_trigger_check.setChecked(False)
+        self._switch_logger.disarm()
+        self._stop_csv()
         if self._controller is not None:
             self._disconnect_in_progress = True
             try:
@@ -538,12 +690,19 @@ class LoggerWindow(QMainWindow):
             self._controller = None
         self.connect_button.setEnabled(True)
         self.disconnect_button.setEnabled(False)
-        self._set_chip("conn", "● Disconnected", "neutral")
+        self._waiting_for_sample = False
+        self.dyno_tab.stop_capture()
+        for tab in self.analysis_tabs:
+            tab.record_btn.setChecked(False)
+        self._set_chip("rate", "— Hz")
+        self._set_chip("conn", "● Disconnected · last readings" if self._last_ecu else "● Disconnected", "neutral")
+        for gauge in self.dashboard_tab.gauges.values():
+            gauge.set_stale()
         self.overlay.clear()
         self.disconnected.emit()
 
     def _on_controller_finished(self) -> None:
-        if self._disconnect_in_progress:
+        if self._disconnect_in_progress or (self.sender() is not None and self.sender() is not self._controller):
             return
         had_error = self._controller_error
         self.disconnect_clicked()
@@ -551,17 +710,36 @@ class LoggerWindow(QMainWindow):
             self._controller_error = True
             self._set_chip("conn", "● Error", "warn")
 
-    def closeEvent(self, event) -> None:          # T11-m1: [X] must equal Disconnect (C2)
-        if self._settings is not None:            # persist last-session selection (C3)
-            self._settings.logger_selections = {
-                "poll": self.selection_panel.selected_ids(),
-                **{v: self.selection_panel.view_ids(v) for v in ("livedata", "graph", "dash")},
-            }
-            save_settings(self._settings)
-        self._stop_csv()
-        self._switch_logger.disarm()
+    def _shutdown(self) -> None:
+        if self._attempt is not None:
+            self._attempt.wait()
+            self._controller = self._attempt.controller
+            self._attempt = None
         if self._controller is not None:
             self.disconnect_clicked()
+
+    def closeEvent(self, event) -> None:
+        if self._attempt is not None:
+            self._closing = True
+            self.hide()
+            event.ignore()
+            return
+        if self._settings is not None:
+            self._settings.logger_selections = {
+                "poll": [*self.selection_panel.selected_ids(), *sorted(self._unavailable)],
+                **{v: self.selection_panel.view_ids(v) + sorted(
+                    cid for cid, (_, views) in self._unavailable.items() if v in views
+                ) for v in ("livedata", "graph", "dash")},
+            }
+            try:
+                save_settings(self._settings)
+            except OSError as exc:
+                _log.warning("Could not save logger selections: %s", exc)
+        if self._controller is not None:
+            self.disconnect_clicked()
+        else:
+            self._stop_csv()
+            self._switch_logger.disarm()
         event.accept()
         super().closeEvent(event)
 

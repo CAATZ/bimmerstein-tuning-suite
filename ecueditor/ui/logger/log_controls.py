@@ -2,10 +2,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Sequence
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtCore import QSignalBlocker, Signal
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QWidget)
 
+from ecueditor.ui.design.inputs import ChoiceBox
 from ecueditor.core.loggerdef.channel import LoggerChannel
 from ecueditor.core.logger.engine import Sample
 from ecueditor.core.logger.recorder import CsvRecorder
@@ -33,8 +34,7 @@ class CsvLogSession:
 
     def start(self, channels: Sequence[LoggerChannel], *, absolute_time: bool,
               name_infix: str = "") -> Path:
-        if self._recorder is not None:
-            self._recorder.stop()
+        self.stop()
         recorder = CsvRecorder(self._out_dir, absolute_time=absolute_time,
                                name_infix=name_infix)
         path = recorder.start(list(channels))
@@ -62,13 +62,14 @@ class CsvLogSession:
             self._recorder.write(sample)
 
     def stop(self) -> None:
-        was_active = self._recorder is not None
-        if self._recorder is not None:
-            self._recorder.stop()
-            self._recorder = None
+        recorder = self._recorder
+        self._recorder = None
         self._path = None
-        if was_active:
-            self._notify()
+        if recorder is not None:
+            try:
+                recorder.stop()
+            finally:
+                self._notify()
 
 
 class LogControlsBar(QWidget):
@@ -84,7 +85,7 @@ class LogControlsBar(QWidget):
         self.name_infix_edit.setPlaceholderText("log name infix")
         self.absolute_time_check = QCheckBox("Absolute time")
         self.switch_trigger_check = QCheckBox("Switch trigger")
-        self.switch_combo = QComboBox()
+        self.switch_combo = ChoiceBox()
         self._logging = False
 
         row = QHBoxLayout(self)
@@ -105,8 +106,17 @@ class LogControlsBar(QWidget):
         return self._logging
 
     def set_switch_channels(self, channels: Sequence[LoggerChannel]) -> None:
-        self.switch_combo.clear()
-        self.switch_combo.addItems([c.id for c in channels])
+        previous = self.switch_combo.currentText()
+        ids = [c.id for c in channels]
+        with QSignalBlocker(self.switch_combo):
+            self.switch_combo.clear()
+            self.switch_combo.addItems(ids)
+            if previous in ids:
+                self.switch_combo.setCurrentText(previous)
+        if previous not in ids:
+            self.switch_trigger_check.setChecked(False)
+        self.switch_combo.setEnabled(bool(ids))
+        self.switch_trigger_check.setEnabled(bool(ids))
 
     def toggle_logging(self) -> None:
         start = not self._logging

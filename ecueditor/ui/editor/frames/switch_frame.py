@@ -1,29 +1,10 @@
 """Switch-table frame: styled preset radios + tolerant hex + save resync (spec §5, B6)."""
 from __future__ import annotations
 from PySide6.QtCore import Signal, Qt
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QRadioButton, QButtonGroup, QLabel
 from ecueditor.ui.design.theme_manager import current_theme
 from ecueditor.ui.editor.frames.header import FrameHeader
-
-
-def _parse_state_hex(data: str) -> bytes:
-    """Forgiving, best-effort state-data parse: strip spaces; odd-length gets a leading zero;
-    on any remaining garbage return the longest even hex prefix (B6). This concatenates the
-    whole string and parses it as one hex blob, whereas core's active_state splits per-token;
-    the two agree for real uniform 2-hex-digit tokens and diverge only on malformed
-    1-digit tokens."""
-    s = data.replace(" ", "")
-    if len(s) % 2:
-        s = "0" + s
-    try:
-        return bytes.fromhex(s)
-    except ValueError:
-        for end in range(len(s) - 2, 0, -2):
-            try:
-                return bytes.fromhex(s[:end])
-            except ValueError:
-                continue
-        return b""
 
 
 class SwitchFrame(QWidget):
@@ -44,11 +25,18 @@ class SwitchFrame(QWidget):
         dim = current_theme().text_disabled
         for name, data in table.definition.states:
             btn = QRadioButton(f"{name}  ({data})")            # radio text stays UI font
-            btn.setToolTip(f"raw bytes: {data}")
+            valid = name in table.presets
+            btn.setToolTip(f"Raw bytes: {data}" if valid else "Invalid preset bytes in the definition.")
+            btn.setEnabled(valid and not table.definition.locked)
             self._group.addButton(btn); body.addWidget(btn)
             self._buttons[name] = btn
             btn.toggled.connect(lambda on, n=name: self._apply(n) if on else None)
-        hint = QLabel("Selecting a state writes its bytes; Undo All reverts.")
+        undo = QAction("Undo All", self)
+        undo.setShortcut(QKeySequence("Ctrl+Shift+Z"))
+        undo.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        undo.triggered.connect(self._undo_all)
+        self.addAction(undo)
+        hint = QLabel("Undo all switch changes with Ctrl+Shift+Z.")
         hint.setStyleSheet(f"color: {dim};")
         body.addWidget(hint)
         host = QWidget(); host.setLayout(body)
@@ -60,6 +48,8 @@ class SwitchFrame(QWidget):
         return list(self._buttons.values())
 
     def check_state(self, name: str) -> None:
+        if not self._buttons[name].isEnabled():
+            return
         self._buttons[name].setChecked(True)
 
     def checked_state_name(self) -> str | None:
@@ -73,16 +63,23 @@ class SwitchFrame(QWidget):
 
     def resync_from_table(self) -> None:
         active = self._table.active_state()
+        self._group.setExclusive(False)
         for name, btn in self._buttons.items():
             btn.blockSignals(True)
             btn.setChecked(name == active)
             btn.blockSignals(False)
+        self._group.setExclusive(True)
+
+    def _undo_all(self) -> None:
+        if self._table.is_changed() and not self._table.definition.locked:
+            self._table.undo_all()
+            self.resync_from_table()
+            self.edited.emit()
 
     def _apply(self, name: str) -> None:
-        payload = _parse_state_hex(dict(self._table.definition.states)[name])
-        for i, byte in enumerate(payload):
-            if i < len(self._table.cells):
-                self._table.cells[i].set_raw(byte, clamp=True)
+        if self._table.definition.locked:
+            return
+        self._table.set_state(name)
         self.edited.emit()                        # notify the shell's dirty tracking
 
 
@@ -104,12 +101,15 @@ class BitwiseSwitchFrame(QWidget):
         for name, position in table.definition.bits:
             box = QCheckBox(f"{name}  (bit {position})")
             box.setChecked(table.bit_value(name))
+            box.setEnabled(not table.definition.locked)
             box.toggled.connect(lambda on, n=name: self._set_bit(n, on))
             self._boxes[name] = box; body.addWidget(box)
         host = QWidget(); host.setLayout(body)
         lay.addWidget(host); lay.addStretch(1)
 
     def _set_bit(self, name: str, on: bool) -> None:
+        if self._table.definition.locked:
+            return
         self._table.set_bit(name, on)
         self.edited.emit()                        # notify the shell's dirty tracking
 

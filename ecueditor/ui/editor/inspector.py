@@ -1,4 +1,4 @@
-"""Docked cell inspector (spec §4): live facts for the selected cell."""
+"""Docked cell inspector for the selected table or cell."""
 from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget, QFormLayout, QLabel
@@ -8,6 +8,10 @@ from ecueditor.ui.design.fonts import numeric_font
 
 _ROWS = ("Description", "Real", "Raw", "Address", "File offset", "Scaling",
          "Original", "Range", "Endian")
+
+
+def _raw_hex(raw: int, width: int) -> str:
+    return raw.to_bytes(width, "big", signed=raw < 0).hex().upper()
 
 
 class CellInspectorPanel(QWidget):
@@ -47,9 +51,13 @@ class CellInspectorPanel(QWidget):
         if self._doc is not None:
             self._show_table_metadata()
 
+    def refresh(self) -> None:
+        self.show_index(self._grid.currentIndex() if self._grid is not None else None)
+
     def clear(self) -> None:
         for lab in self._values.values():
             lab.setText("—")
+        self._values["Description"].setToolTip("")
 
     def value_text(self, row_label: str) -> str:
         return self._values[row_label].text()
@@ -70,7 +78,7 @@ class CellInspectorPanel(QWidget):
     @staticmethod
     def _raw_text(table) -> str:
         width = storage_width(table.definition.storage_type or "uint8")
-        return " ".join(f"{cell.raw:0{width * 2}X}" for cell in table.cells)
+        return " ".join(_raw_hex(cell.raw, width) for cell in table.cells)
 
     def _show_table_metadata(self) -> None:
         """Show definition-level facts before (or without) a grid-cell selection."""
@@ -116,19 +124,9 @@ class CellInspectorPanel(QWidget):
         tdef = table.definition
         scale = cell.scale
         self._values["Real"].setText(f"{scale.format_value(cell.real())} {scale.units}")
-        self._values["Raw"].setText(f"{cell.raw} (0x{cell.raw:02X})")
-        # Linear cell index derived from the model index (matches Table.cell_at(x,y) =
-        # cells[y*size_x+x]) -- NOT table.cells.index(cell): DataCell is a value-equal
-        # dataclass, so .index(cell) would return the FIRST cell that compares equal by
-        # value, which is wrong for any cell whose raw/original/scale duplicate an earlier
-        # cell (common in flat table regions of real ROMs).
-        sx = tdef.size_x or 1
-        i = y * sx + x
-        if tdef.storage_address is not None:
-            addr = tdef.storage_address + i * storage_width(tdef.storage_type or "uint8")
-            self._set_address(addr)
-        else:
-            self._set_address(None)
+        width = storage_width(tdef.storage_type or "uint8")
+        self._values["Raw"].setText(f"{cell.raw} (0x{_raw_hex(cell.raw, width)})")
+        self._set_address(rom.cell_storage_address(cell))
         self._values["Scaling"].setText(scale.expression)
         delta = cell.real() - scale.to_real(cell.original)
         self._values["Original"].setText(

@@ -46,7 +46,14 @@ class CsvRecorder:
             f"{c.name} ({c.conversion.units if c.conversion else ''}) [{c.id}]"
             for c in self._channels
         ]
-        self._writer.writerow(header)
+        try:
+            self._writer.writerow(header)
+        except Exception:
+            try:
+                self.stop()
+            except OSError:
+                pass  # Preserve the header error if flushing on close also fails.
+            raise
         return candidate
 
     def write(self, sample: Sample) -> None:
@@ -63,6 +70,7 @@ class CsvRecorder:
 
     def stop(self) -> None:
         if self._fh is not None:
-            self._fh.close()
+            handle = self._fh
             self._fh = None
             self._writer = None
+            handle.close()

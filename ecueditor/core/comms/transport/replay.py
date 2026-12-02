@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Mapping, Sequence, Union
 from ecueditor.core.comms.transport.base import SerialParams
-from ecueditor.core.errors import CommsTimeout
+from ecueditor.core.errors import CommsError, CommsTimeout
 from ecueditor.core.plugins.registry import register
 
 _Resp = Union[bytes, bytearray, Sequence[bytes]]
@@ -38,11 +38,19 @@ class ReplayTransport:
     @classmethod
     def from_file(cls, path: str | Path) -> "ReplayTransport":
         """JSON of hex strings: {"120400": "12..." | ["12..","12.."]}."""
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
         script: dict[bytes, _Resp] = {}
-        for k, v in raw.items():
-            resp: _Resp = bytes.fromhex(v) if isinstance(v, str) else [bytes.fromhex(x) for x in v]
-            script[bytes.fromhex(k)] = resp
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            if not isinstance(raw, dict):
+                raise ValueError("expected an object mapping requests to responses")
+            for request, responses in raw.items():
+                if isinstance(responses, str):
+                    responses = [responses]
+                if not isinstance(responses, list) or not all(isinstance(r, str) for r in responses):
+                    raise ValueError(f"expected a hex string or list of hex strings for {request!r}")
+                script[bytes.fromhex(request)] = [bytes.fromhex(r) for r in responses]
+        except (OSError, ValueError) as exc:
+            raise CommsError(f"Cannot read replay script {path}: {exc}") from exc
         return cls(script)
 
     def open(self, port: str, params: SerialParams) -> None:

@@ -3,12 +3,12 @@ from __future__ import annotations
 from collections import deque
 from PySide6.QtCore import Qt, Signal, QRectF, QPointF
 from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QLinearGradient, QFont
-from PySide6.QtWidgets import QWidget, QMenu, QInputDialog
+from PySide6.QtWidgets import QLineEdit, QMenu, QInputDialog
 from ecueditor.ui.design.theme_manager import current_theme
 from ecueditor.ui.design.fonts import numeric_font
 
 
-class GaugeBase(QWidget):
+class GaugeBase(QLineEdit):
     styleChangeRequested = Signal(str)
     thresholdChangeRequested = Signal(object)     # ("above"|"below", float) | None
     resetMinMaxRequested = Signal()
@@ -16,6 +16,9 @@ class GaugeBase(QWidget):
     def __init__(self, name: str, conversion, parent=None) -> None:
         super().__init__(parent)
         self.name = name
+        self.setAccessibleName(name)
+        self.setReadOnly(True)
+        self.setText("Waiting for sample")
         conv = conversion
         self.units = conv.units if conv else ""
         self._explicit_min = conv.gauge_min if conv else None
@@ -35,6 +38,7 @@ class GaugeBase(QWidget):
     # --- value / range (ports the old GaugeWidget contract verbatim) -----------
     def set_value(self, value: float) -> None:
         self.value = value
+        self.setText(f"{value:g} {self.units}".strip())
         self.history.append(value)
         if self._explicit_min is None:
             self.gauge_min = value if self._observed_min is None else min(self._observed_min, value)
@@ -43,6 +47,34 @@ class GaugeBase(QWidget):
         self._observed_min = value if self._observed_min is None else min(self._observed_min, value)
         self._observed_max = value if self._observed_max is None else max(self._observed_max, value)
         self.update()
+
+    def copy_state_from(self, old: GaugeBase, factor: float, offset: float) -> None:
+        """Keep the displayed history and warning when rebuilding in another unit."""
+        self.value = None if old.value is None else old.value * factor + offset
+        if self.value is not None:
+            self.setText(f"{self.value:g} {self.units}".strip())
+            if old.text().startswith("Last reading"):
+                self.set_stale()
+        self.history.extend(value * factor + offset for value in old.history)
+        extrema = [value * factor + offset for value in (old._observed_min, old._observed_max)
+                   if value is not None]
+        if extrema:
+            self._observed_min, self._observed_max = min(extrema), max(extrema)
+        low, high = sorted((old.gauge_min * factor + offset, old.gauge_max * factor + offset))
+        if self._explicit_min is None:
+            self.gauge_min = low
+        if self._explicit_max is None:
+            self.gauge_max = high
+        if old.threshold is not None:
+            mode, value = old.threshold
+            if factor < 0:
+                mode = "below" if mode == "above" else "above"
+            self._threshold = (mode, value * factor + offset)
+        self.update()
+
+    def set_stale(self) -> None:
+        if self.value is not None:
+            self.setText(f"Last reading: {self.value:g} {self.units}".strip())
 
     def needle_fraction(self) -> float:
         if self.value is None or self.gauge_max <= self.gauge_min:
@@ -142,10 +174,11 @@ class GaugeBase(QWidget):
     # --- context menu ----------------------------------------------------------------
     def _menu(self, pos) -> None:
         from ecueditor.ui.logger.gauges import STYLES
-        menu = QMenu(self)
+        menu = QMenu()
         style_menu = menu.addMenu("Gauge style")
-        for s in STYLES:
-            style_menu.addAction(s, lambda s=s: self.styleChangeRequested.emit(s))
+        for style in STYLES:
+            style_menu.addAction(style)
+        style_menu.triggered.connect(lambda action: self.styleChangeRequested.emit(action.text()))
         menu.addSeparator()
         menu.addAction("Warn above…", lambda: self._ask_threshold("above"))
         menu.addAction("Warn below…", lambda: self._ask_threshold("below"))

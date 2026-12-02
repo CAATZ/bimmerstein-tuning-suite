@@ -2,15 +2,13 @@
 
 **ECU Calibration and Data Logging**
 
-Version 0.1.0 Beta 17
+Version 0.1.0 Beta 18
 Windows x64
 
-BimmerStein Tuning Suite is a desktop calibration editor and live-data logger. The current beta
-focuses on BMW MS41 while retaining an extensible definition and plugin architecture for other
-platforms.
+BimmerStein Tuning Suite is a desktop calibration editor and live-data logger. It verifies and
+corrects checksums in supported BMW MS41, MS42, and MS43 files.
 
-This manual describes the Beta 17 release. Screenshots use synthetic demonstration data and do not
-contain a production ROM or proprietary definition.
+Screenshots use synthetic demonstration data.
 
 <!-- pagebreak -->
 
@@ -29,19 +27,18 @@ Read this section before editing a calibration.
 > files on disk and reads live ECU data. Flashing is a separate operation performed with other
 > software and carries its own risk.
 
-Definition and logger XML files are user-supplied and are not bundled with the application. A
-wrong or incomplete definition can display or modify the wrong bytes even when the application is
-working as designed.
+Calibration definitions (RomRaider XML or XDF) and logger XML files are user-supplied.
+Use the calibration definition for your exact ECU software and BIN size.
 
 ### Beta scope
 
-Beta 17 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
+Beta 18 is intended for testing and feedback. DS2 polling has been exercised on hardware, but more
 ECU versions, interfaces, Windows systems, and display-scaling combinations still need validation.
 Check multi-byte logger channels carefully because a channel definition may need explicit byte
 order information.
 
-Not implemented in Beta 17: ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth
-transports.
+ECU flashing, Subaru SSM, generic OBD-II or ELM327, J2534, and Bluetooth transports are outside
+this beta's scope.
 
 <!-- pagebreak -->
 
@@ -49,19 +46,16 @@ transports.
 
 ### Windows installer
 
-1. Download the Beta 17 setup executable for your Windows version from the project release page. The `Nuitka` filename
-   suffix identifies the compiled build; both packages contain the same application and resources.
-2. Run the installer and choose the destination folder.
-3. Start **BimmerStein Tuning Suite** from the Start menu or desktop shortcut.
+1. Run the Beta 18 Windows x64 setup executable and choose the destination folder.
+2. Start **BimmerStein Tuning Suite** from the Start menu or desktop shortcut.
 
-The Beta 17 executables are not code-signed. Windows may show an unknown-publisher warning. Confirm
-that the filename and SHA-256 checksum match the release before continuing.
+Windows may show an unknown-publisher warning for this unsigned beta. Confirm that the filename
+and SHA-256 checksum match the build you received.
 
 ### Portable package
 
-1. Download the portable Windows ZIP.
-2. Extract the complete archive to a writable folder.
-3. Run `BimmerStein-Tuning-Suite.exe` from the extracted folder.
+1. Extract the complete portable Windows ZIP to a writable folder.
+2. Run `BimmerStein-Tuning-Suite.exe` from the extracted folder.
 
 Do not move the executable away from the DLLs and resources beside it. The portable executable is
 not a standalone single-file program.
@@ -82,7 +76,7 @@ Definition files tell the editor how names, addresses, storage types, axes, scal
 descriptions map to calibration bytes.
 
 1. Open **File > Definition Manager**.
-2. Select **Add** and choose one or more compatible definition XML files.
+2. Select **Add** and choose a calibration definition (`.xml` or `.xdf`). Add any others you use.
 3. Drag files into priority order. The highest compatible definition is evaluated first.
 4. Confirm that each entry parses successfully, then select **Apply** or **OK**.
 5. Select the ROM and use **Reload ROM from Disk** (or **F5**) to apply the new definition priority.
@@ -90,12 +84,20 @@ descriptions map to calibration bytes.
 The application remembers configured paths. If a file is moved or renamed, update its entry in the
 Definition Manager.
 
-### When no definition matches
+### Choosing an XDF
 
-The normal open path matches raw identification bytes from the ROM against the configured
-definitions. If nothing matches, the editor can offer a force-load list of available XML IDs.
-Force loading is a diagnostic escape hatch, not proof of compatibility. Use it only when you have
-independently confirmed the correct definition.
+Recognized MS42 and MS43 XDFs match the BIN's file size, ECU family and software ID. A full BIN
+also needs matching program and calibration software IDs. A partial BIN needs an XDF written for
+its own size and addresses.
+
+For a generic XDF, open the BIN, choose the matching XDF filename and select **Load as selected
+definition**. If several XDFs match the same BIN, the chooser lists the matching files.
+Check the software version and image size before selecting one manually.
+
+XDF supports calibration scalars, curves, maps and single-bit flags. Axis labels may be fixed,
+stored in the BIN or linked to another table. In hexadecimal fields, enter values in hex
+(for example, `0x0300` for an MS43 diagnostic code). Definition Manager reports skipped items,
+including code patches, text fields, padded storage and unsupported conversion equations.
 
 ### Partial and full definition sections
 
@@ -112,7 +114,7 @@ definition pairs stay in the safe single-section path.
 ### What to verify after loading
 
 - ROM or calibration ID and file size.
-- Definition name or XML ID.
+- XDF filename or XML definition ID.
 - Table names and categories expected for that software version.
 - Plausible axes, values, units, and ranges.
 - Addresses and scaling shown by the Cell Inspector.
@@ -201,8 +203,8 @@ Map Studio works on a local snapshot until **Apply to _table name_** is chosen. 
 - **Linear** and shape-preserving **PCHIP** interpolation for curves.
 - **Bilinear** and shape-preserving **PCHIP** interpolation for two-axis maps.
 - **Hold**, **Linear**, and **Disabled** boundary choices for curves and maps.
-- Map-only **Local trend (4 Ã— 4)** and **Global trend** choices. Local trend fits the nearest
-  4 Ã— 4 source neighborhood; Global trend fits the complete source table. Linear and both trend
+- Map-only **Local trend (4 × 4)** and **Global trend** choices. Local trend fits the nearest
+  4 × 4 source neighborhood; Global trend fits the complete source table. Linear and both trend
   methods continue across the complete destination grid.
 - Anomaly detection, selected-cell harmonic repair, whole-table smoothing with a mandatory preview, local undo/redo, difference views, slices, 3D review, and a safety summary.
 - Whole-table actions such as **Find anomalies**, **Smooth table**, and **Copy Entire Table** are
@@ -217,14 +219,14 @@ Map Studio works on a local snapshot until **Apply to _table name_** is chosen. 
   including Compact density and explicit zoom or Fit changes.
 
 For a physically expanded table whose final rows or columns repeat a smaller calibration, use
-**Detect** or select the unique 2 Ã— 2-or-larger source rectangle and choose **Use Region**. Then
-choose **Expand to _columns_ Ã— _rows_**. Map Studio keeps the ROM table's existing physical dimensions,
+**Detect** or select the unique 2 × 2-or-larger source rectangle and choose **Use Region**. Then
+choose **Expand to _columns_ × _rows_**. Map Studio keeps the ROM table's existing physical dimensions,
 creates evenly spaced destination axes by default, and interpolates the selected source across all
 available cells. Switch to custom axes when specific breakpoints are required. Storage-backed axes
 must remain strictly monotonic after their real values are encoded; static axes cannot be expanded.
 
 Increasing a destination axis beyond the selected source range requires **Linear**, **Local trend
-(4 Ã— 4)**, or **Global trend**. Adding more breakpoints within the original range is interpolation,
+(4 × 4)**, or **Global trend**. Adding more breakpoints within the original range is interpolation,
 not extrapolation. Changing the source region, destination grid, interpolation method, or boundary
 policy invalidates the current preview so stale results cannot be applied accidentally.
 
@@ -236,17 +238,19 @@ is reloaded. Numerical tools cannot determine whether a calibration is safe for 
 ### Scale a MAF table
 
 Open the destination table and choose **MAF Scale**. The action is available for editable numeric
-tables with exactly 256 cells, including the common 16 Ã— 16 and 256 Ã— 1 layouts. Recognized MAF
+tables with exactly 256 cells, including the common 16 × 16 and 256 × 1 layouts. Recognized MAF
 table names open directly. If a compatible table uses another name, the suite asks whether to use
 the current table as a manual MAF destination; the table name, shape, and cell count are shown
 before anything is generated.
+
+The table editor displays the axes named by the definition. A folded 16 × 16 MAF table can show row and column indices even when the same 256 values also appear as a voltage curve. MAF Scaling uses the defined voltage axis from either view when it covers the same cells in the same order. Otherwise it uses the built-in voltage grid. Catalog curves are resampled onto the destination voltages.
 
 Choose **Current table values** to scale a snapshot of the opening table, or select a managed MAF
 transfer function. Inches are the default unit. Each catalog record supplies a default inside tube
 diameter, which initially fills both source and target so the area factor remains 1.0; the arrow
 controls change either diameter by 0.25. Configure the ECU electrical model and optional series
 resistance. The built-in
-presets use an 8,980 Î© pull-up for MS41 and 4,700 Î© for MS43. Select **Custom** to enter another
+presets use an 8,980 Ω pull-up for MS41 and 4,700 Ω for MS43. Select **Custom** to enter another
 pull-up resistance. Catalog diameter information is shown when available, but uncertain or unknown
 dimensions must be verified against the actual installation.
 
@@ -258,8 +262,8 @@ manager saves; **Cancel** discards the manager session.
 
 Review the selected curve in **Source**, then choose **Generate Preview** to enable **Result** and
 **Changes**. The broad table-first workspace follows Map Studio's sizing and keeps all three views in
-the destination definition's real shape. That definitionâ€”not the MAF presetâ€”controls the engineering-
-unit conversion, raw storage range, and quantization. Preview values use its decimal precision and
+the destination definition's real shape. The destination definition controls the engineering-unit
+conversion, raw storage range, and quantization. Preview values use its decimal precision and
 automatically fit the available grid width. The scaler maps its 256 values in row-major order and
 refuses values the destination cannot represent; it does not silently clip output or change a
 separate ECU MAF-mode switch. Negative low-voltage samples are floored to zero by default. Clear
@@ -391,11 +395,17 @@ matching negative and positive limits; Percent mode expresses those limits as pe
 
 **Save** writes to the current file path. The editor warns about unsaved ROM changes when closing.
 
-On **Save** or **Save As**, supported MS41 full reads, including MS41.3, receive boot, program,
-and calibration checksum correction. A 24 KB partial receives calibration checksum correction
-only. A non-MS41 BIN is saved without automatic checksum correction unless its definition or an
-installed plugin explicitly selects a compatible checksum manager. Verify those files with a
-family-specific external tool before flashing them elsewhere.
+**Save** and **Save As** correct boot, program and calibration checksums on full MS41 images
+(256 KB, including MS41.3) and full MS42 and MS43 images (512 KB). The editor also corrects
+the program and calibration monitor checksums on MS43.
+
+For a calibration partial, the supported sizes are 24 KB for MS41, 32 KB for MS42 and 64 KB
+for MS43. For an MS43 partial, use **File > Select Checksum Reference…** to choose the 512 KB
+full BIN containing the exact program used by that calibration. The editor checks the software ID,
+but a modified program can keep that ID and use different calibration monitor settings.
+Saving prompts for the reference if you have yet to select one.
+For other ECU families, use a compatible checksum plugin or check the saved BIN with a
+family-specific tool.
 
 **Reload ROM from Disk** or **F5** rereads the selected BIN and reparses configured definition files
 in their current priority order. Confirm discarding any unsaved BIN edits and unapplied Map Studio
@@ -493,11 +503,10 @@ they are estimates rather than chassis-dyno measurements.
 4. Perform the test while monitoring connection and error status.
 5. Stop logging before disconnecting.
 
-Switch-triggered logging can arm recording around a defined switch transition. Confirm the selected
-switch and trigger behavior in a safe stationary test before relying on it.
+Switch-triggered logging monitors the selected switch while armed, even if you leave its display row unchecked. Confirm the selected switch and trigger behavior in a stationary test.
 
-Channel units stay fixed while a CSV recording is active, including recordings started by a switch.
-Loading a profile during recording preserves those units. Stop recording before changing units so
+Recorded channels and their units stay fixed while a CSV recording is active, including recordings started by a switch.
+Stop recording before changing the channel list, loading a profile or changing units so
 the file headers and recorded values remain consistent.
 
 Logger profiles save channel/view selections, port, and log directory for reuse. They do not embed
@@ -555,7 +564,7 @@ Shortcuts for table editing apply when the active grid or one of its child contr
 - Stop editing and compare with the untouched backup.
 - Verify storage address, storage type, byte order, scaling, and units in the inspector.
 - Confirm that the correct inherited definition resolved.
-- Reload the file after correcting the definition so the XML and priority are reparsed.
+- Reload the file after correcting the definition so the editor uses the updated addresses and priority.
 
 ### A table does not fit or text is cropped
 
@@ -601,7 +610,7 @@ files.
 
 - Project: [github.com/CAATZ/bimmerstein-tuning-suite](https://github.com/CAATZ/bimmerstein-tuning-suite)
 - Issues: [Report a bug or request a feature](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
-- Release notes: [Beta 17 release notes](../RELEASE_NOTES.md)
+- Release notes: [Beta 18 release notes](../RELEASE_NOTES.md)
 - Licensing: [GNU GPL and third-party notices](../THIRD_PARTY_NOTICES.md)
 
 Useful bug reports include the ECU or ROM version, Windows version, display-scaling percentage,

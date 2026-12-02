@@ -1,7 +1,10 @@
 from __future__ import annotations
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Literal
 from ecueditor.core.scaling.expression import compile_expression
+from ecueditor.core.scaling.scale import affine_coefficients
+from ecueditor.core.errors import ScalingError
 
 AddressClass = Literal["ADC-CHANNEL", "DA-BUFFER", "EXT-BUS", "SFR", "WORKING-RAM", "OTHER"]
 
@@ -44,6 +47,35 @@ class Conversion:
             if x >= (1 << (bits - 1)):
                 x -= (1 << bits)
         return compile_expression(self.expr or "x").evaluate(x)
+
+@lru_cache(maxsize=256)
+def conversion_transform(
+    source: Conversion | None, target: Conversion | None,
+) -> tuple[float, float]:
+    """Return factor/offset between engineering values from the same raw channel."""
+    if source == target:
+        return 1.0, 0.0
+    old = source or Conversion("", "x", "0")
+    new = target or Conversion("", "x", "0")
+    if (old.storage_type, old.endian or "big") != (new.storage_type, new.endian or "big"):
+        raise ScalingError("unit conversions use different raw storage formats")
+    if old.expr == new.expr:
+        return 1.0, 0.0
+    # ponytail: affine definition pairs only; non-affine pairs need explicit inverse metadata.
+    try:
+        old_slope, old_offset = affine_coefficients(old.expr or "x")
+        new_slope, new_offset = affine_coefficients(new.expr or "x")
+    except ScalingError as exc:
+        raise ScalingError("these unit definitions cannot preserve existing data") from exc
+    if old_slope == new_slope == 0:
+        if old_offset and new_offset:
+            return new_offset / old_offset, 0.0
+        return 1.0, new_offset - old_offset
+    if old_slope == 0 or new_slope == 0:
+        raise ScalingError("constant and variable conversions cannot preserve recorded values")
+    factor = new_slope / old_slope
+    return factor, new_offset - old_offset * factor
+
 
 @dataclass(frozen=True)
 class ChannelAddress:

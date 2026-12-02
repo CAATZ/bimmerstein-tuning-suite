@@ -49,7 +49,8 @@ class DataCell:
         return self.pending_write or self.is_changed()
 
     def undo(self) -> None:
-        self.set_raw(self.original, clamp=False)
+        if self.is_changed():
+            self.set_raw(self.original, clamp=False)
 
     def set_revert_point(self, *, pending_write: bool = True) -> None:
         if pending_write and self.is_changed():

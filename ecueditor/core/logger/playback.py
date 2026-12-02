@@ -9,7 +9,7 @@ from ecueditor.core.logger.engine import Sample
 
 _ID_SUFFIX = re.compile(r"\s*\[([^\[\]]+)\]\s*$")   # trailing "[id]" that CsvRecorder appends
 
-def _channel_id(header_label: str) -> str:
+def channel_id_from_header(header_label: str) -> str:
     """Recover the channel id from a "name (units) [id]" column ("Load (mg/stroke) [E2]" -> "E2")."""
     m = _ID_SUFFIX.search(header_label)
     return m.group(1) if m else header_label
@@ -26,7 +26,7 @@ class PlaybackSource:
             header = next(reader, None)
             if not header:
                 return
-            keys = [_channel_id(h) for h in header[1:]]   # "name (units) [id]" -> channel id
+            keys = [channel_id_from_header(h) for h in header[1:]]
             for row in reader:
                 if not row:
                     continue

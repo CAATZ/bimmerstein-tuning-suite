@@ -42,11 +42,12 @@ def _increment(model: TableGridModel, indexes, *, coarse: bool, sign: int) -> No
         for idx in indexes:
             before = model.raw_at(idx)
             cell = model.table.cell_at(*model.cell_xy(idx))
-            model.setData(
+            if not model.setData(
                 idx,
                 model.data(idx, Qt.ItemDataRole.EditRole) + step,
                 Qt.ItemDataRole.EditRole,
-            )
+            ):
+                continue
             if model.raw_at(idx) == before and step != 0:
                 bound = cell.storage_max if raw_dir > 0 else cell.storage_min
                 if before == bound:

@@ -23,20 +23,20 @@ def run_replay_session(logger_def: str | Path, script_file: str | Path,
     definition = parse_logger_definition(logger_def)
     transport = ReplayTransport.from_file(script_file)
     conn = ConnectionManager(transport, DS2Protocol())
-    conn.open("REPLAY")
-    conn.init()
-    ecu_id = conn.ecu_id
-    assert ecu_id is not None                          # init() sets it; narrow for mypy before use
-    tick = {"n": 0}
-    engine = LoggerEngine(conn, definition,
-                          clock=lambda: float(tick["n"] * 100))   # deterministic 100 ms cadence
-    engine.select(channels)
     recorder: CsvRecorder | None = None
-    if record_dir is not None:
-        recorder = CsvRecorder(Path(record_dir), absolute_time=False, timestamp=timestamp)
-        recorder.start(engine.selected_channels())     # resolvable channels, in selection order
-    out: list[Sample] = []
     try:
+        conn.open("REPLAY")
+        conn.init()
+        ecu_id = conn.ecu_id
+        assert ecu_id is not None                          # init() sets it; narrow for mypy before use
+        tick = {"n": 0}
+        engine = LoggerEngine(conn, definition,
+                              clock=lambda: float(tick["n"] * 100))   # deterministic 100 ms cadence
+        engine.select(channels)
+        if record_dir is not None:
+            recorder = CsvRecorder(Path(record_dir), absolute_time=False, timestamp=timestamp)
+            recorder.start(engine.selected_channels())     # resolvable channels, in selection order
+        out: list[Sample] = []
         for _ in range(polls):
             sample = engine.poll_once()
             out.append(sample)
@@ -44,7 +44,9 @@ def run_replay_session(logger_def: str | Path, script_file: str | Path,
                 recorder.write(sample)
             tick["n"] += 1
     finally:
-        if recorder is not None:
-            recorder.stop()
-        conn.close()
+        try:
+            if recorder is not None:
+                recorder.stop()
+        finally:
+            conn.close()
     return ReplaySessionResult(ecu_id=ecu_id, samples=out)

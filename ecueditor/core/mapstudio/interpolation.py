@@ -235,6 +235,8 @@ def resample_curve(
     target_x,
     method: str = "linear",
     boundary: str = "hold",
+    *,
+    allow_padded_target: bool = False,
     **legacy,
 ) -> CurveResampleResult:
     boundary = legacy.pop("extrapolation", boundary)
@@ -244,7 +246,8 @@ def resample_curve(
         raise MapValidationError(f"Unknown curve interpolation method: {method}.")
     if boundary not in {"hold", "linear", "disallow"}:
         raise MapValidationError(f"Unknown boundary policy: {boundary}.")
-    requested = validate_axis(target_x, "Target X")
+    validate_target = validate_map_axis if allow_padded_target else validate_axis
+    requested = validate_target(target_x, "Target X")
     source_ascending = collapse_duplicate_curve(source).curve_data.ascending()
     ascending_target = requested if requested[0] < requested[-1] else requested[::-1]
     outside = _curve_outside(source_ascending, ascending_target)

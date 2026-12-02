@@ -4,8 +4,8 @@ from typing import Protocol, runtime_checkable
 
 @dataclass(frozen=True)
 class RegionStatus:
-    name: str        # "Boot" | "Program" | "Calibration" | "Verify switch"
-    status: str      # "ok" | "mismatch" | "n/a" | "on" | "off" | "unknown"
+    name: str
+    status: str
     detail: str = ""
 
 @dataclass(frozen=True)
@@ -14,7 +14,7 @@ class ChecksumReport:
 
     @property
     def ok(self) -> bool:
-        return not any(r.status == "mismatch" for r in self.regions)
+        return not any(r.status in ("mismatch", "unavailable") for r in self.regions)
 
 @runtime_checkable
 class ChecksumManager(Protocol):

@@ -10,7 +10,9 @@ class DefinitionError(ECUEditorError):
 
 
 class NoMatchingRomError(ECUEditorError):
-    ...
+    def __init__(self, message: str, choices: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.choices = choices
 
 
 class TableError(ECUEditorError):

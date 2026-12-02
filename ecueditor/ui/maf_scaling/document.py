@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from typing import cast
+from ecueditor.ui.design.inputs import ChoiceBox, NumberBox
+from ecueditor.core.checksum.builtins.ms42_ms43 import detect_family
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
@@ -36,6 +37,7 @@ from ecueditor.core.maf_scaling import (
     table_maf_record,
 )
 from ecueditor.core.maf_scaling.models import DiameterUnit
+from ecueditor.core.maf_scaling.destination import maf_axis_source
 from ecueditor.core.mapstudio import MapValidationError, fingerprint_table
 from ecueditor.ui.mapstudio.widgets import (
     ArrayLegend,
@@ -65,8 +67,14 @@ class MafScalingDocument(QWidget):
         self.rom = rom
         self.table = table
         self.manual_override = manual_override
-        self._mode_table = rom.tables.get("MAF Mode - 2048 kg/hr")
+        mode_name = "MAF Mode - 2048 kg/hr"
+        section, _ = rom.table_key(table)
+        try:
+            self._mode_table = rom.table(mode_name, section=section)
+        except KeyError:
+            self._mode_table = rom.tables.get(mode_name)
         self.preview: MafPreview | None = None
+        self._axis_source = maf_axis_source(rom, table)
         self._fingerprint = fingerprint_table(table)
         self._mode_fingerprint = self._current_mode_fingerprint()
         self._mode_compatible = True
@@ -74,6 +82,7 @@ class MafScalingDocument(QWidget):
         self._building = True
         self._initial_fit_pending = True
         self._colormap = getattr(display_settings, "colormap", "rainbow")
+        self._catalog_source: MafRecord | None = None
         self._build_ui(display_settings)
         self._building = False
         self._source_changed()
@@ -94,20 +103,16 @@ class MafScalingDocument(QWidget):
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(14, 8, 14, 8)
         header_layout.setSpacing(8)
-        heading = QVBoxLayout()
-        heading.setSpacing(1)
         title = QLabel(self.table.name)
         title.setObjectName("frameTitle")
+        title.setToolTip(self.table.name)
         title_font = QFont(self.font())
         title_font.setPointSize(14)
         title_font.setWeight(QFont.Weight.DemiBold)
         title.setFont(title_font)
-        subtitle = QLabel("MAF Scaling · catalog transfer-function workspace")
-        subtitle.setObjectName("mapStudioSubtitle")
-        heading.addWidget(title)
-        heading.addWidget(subtitle)
-        header_layout.addLayout(heading, 1)
-        header_layout.addWidget(Chip("MAF SCALING", "accent"))
+        header_layout.addWidget(title, 1)
+        self.scaling_chip = Chip("MAF SCALING", "accent")
+        header_layout.addWidget(self.scaling_chip)
         header_layout.addWidget(
             Chip(
                 "MANUAL TARGET" if self.manual_override else "DETECTED TARGET",
@@ -141,6 +146,8 @@ class MafScalingDocument(QWidget):
         self.source_legend.set_table(self.source_table)
         self.result_legend.set_table(self.result_table)
         self.changes_legend.set_table(self.changes_table)
+        for grid in (self.source_table, self.result_table, self.changes_table):
+            grid.set_axis_formatters(lambda v: f"{v:.3f}".rstrip("0").rstrip("."), None)
         if display_settings is not None:
             for table in (self.source_table, self.result_table, self.changes_table):
                 table.configure_display(
@@ -161,7 +168,7 @@ class MafScalingDocument(QWidget):
         self.inspector_scroll.setWidgetResizable(True)
         self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.inspector_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         self.inspector_scroll.setMinimumWidth(350)
         self.inspector_scroll.setMaximumWidth(420)
@@ -198,7 +205,7 @@ class MafScalingDocument(QWidget):
 
         source_group = QGroupBox("1 · Source MAF", inspector)
         source_layout = QVBoxLayout(source_group)
-        self.source_combo = QComboBox(source_group)
+        self.source_combo = ChoiceBox(source_group)
         self.source_combo.addItem("Current table values", None)
         for record in list_mafs():
             self.source_combo.addItem(record.display_name, record.id)
@@ -212,7 +219,7 @@ class MafScalingDocument(QWidget):
         self.target_diameter_box = self._number_box(0.0, 10000.0, 3)
         self.source_diameter_box.setSingleStep(0.25)
         self.target_diameter_box.setSingleStep(0.25)
-        self.diameter_unit_combo = QComboBox()
+        self.diameter_unit_combo = ChoiceBox()
         self.diameter_unit_combo.addItem("inch", "inch")
         self.diameter_unit_combo.addItem("mm", "mm")
         source_form.addRow("Source inside diameter", self.source_diameter_box)
@@ -223,10 +230,16 @@ class MafScalingDocument(QWidget):
 
         electrical_group = QGroupBox("2 · ECU electrical model", inspector)
         electrical_form = QFormLayout(electrical_group)
-        self.preset_combo = QComboBox()
+        self.preset_combo = ChoiceBox()
         self.preset_combo.addItem("MS41", "MS41")
         self.preset_combo.addItem("MS43", "MS43")
         self.preset_combo.addItem("Custom", None)
+        family = detect_family(self.rom.data)
+        if family == "ms43":
+            self.preset_combo.setCurrentIndex(self.preset_combo.findData("MS43"))
+        elif not self.rom.definition.romid.is_ms41:
+            self.preset_combo.setPlaceholderText("Select ECU preset")
+            self.preset_combo.setCurrentIndex(-1)
         self.pullup_box = self._number_box(0.0, 1_000_000.0, 1)
         self.series_box = self._number_box(0.0, 1_000_000.0, 1)
         electrical_form.addRow("ECU preset", self.preset_combo)
@@ -264,17 +277,20 @@ class MafScalingDocument(QWidget):
         self.status_chip = Chip("READY", "neutral")
         self.status_label = QLabel("Enter the tube dimensions, then generate a preview.")
         self.status_label.setObjectName("mapStudioStatus")
+        self.status_label.setWordWrap(True)
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.reload_button = QPushButton("Reload Source")
         self.reload_button.setIcon(icon("refresh"))
+        self.reload_button.setToolTip("Reload source table")
         self.apply_button = QPushButton(f"Apply to {self.table.name}")
         self.apply_button.setIcon(icon("check"))
         self.apply_button.setProperty("buttonRole", "primary")
         self.apply_button.setEnabled(False)
         footer_layout.addWidget(self.status_chip)
-        footer_layout.addWidget(self.status_label, 1)
+        footer_layout.addStretch(1)
         footer_layout.addWidget(self.reload_button)
         footer_layout.addWidget(self.apply_button)
+        root.addWidget(self.status_label)
         root.addWidget(footer)
 
         self.source_combo.currentIndexChanged.connect(self._source_changed)
@@ -299,7 +315,7 @@ class MafScalingDocument(QWidget):
 
     @staticmethod
     def _number_box(minimum: float, maximum: float, decimals: int) -> QDoubleSpinBox:
-        box = QDoubleSpinBox()
+        box = NumberBox()
         box.setRange(minimum, maximum)
         box.setDecimals(decimals)
         box.setKeyboardTracking(False)
@@ -323,8 +339,24 @@ class MafScalingDocument(QWidget):
     def sizeHint(self) -> QSize:
         return content_sized_document_hint(self, self.splitter, self.inspector_scroll)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not hasattr(self, "apply_button"):
+            return
+        narrow = self.width() < self.fontMetrics().averageCharWidth() * 80
+        self.scaling_chip.setVisible(not narrow)
+        orientation = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
+        self.inspector_scroll.setMinimumWidth(0 if narrow else 350)
+        self.inspector_scroll.setMaximumWidth(16777215 if narrow else 420)
+        if self.splitter.orientation() != orientation:
+            self.splitter.setOrientation(orientation)
+            self.splitter.setSizes([1, 1] if narrow else [720, 350])
+        self.reload_button.setText("Reload" if narrow else "Reload Source")
+        self.apply_button.setText("Apply" if narrow else f"Apply to {self.table.name}")
+        self.apply_button.setToolTip(f"Apply to {self.table.name}")
+
     def minimumSizeHint(self) -> QSize:
-        return QSize(680, 420)
+        return QSize(320, 240)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -334,11 +366,11 @@ class MafScalingDocument(QWidget):
 
     def _selected_source(self) -> MafRecord:
         source_id = self.source_combo.currentData()
-        return table_maf_record(self.table) if source_id is None else get_maf(str(source_id))
+        return table_maf_record(self.table, axis_source=self._axis_source) if source_id is None else get_maf(str(source_id))
 
     def _refresh_source_table(self, record: MafRecord | None = None) -> None:
         selected = self._selected_source() if record is None else record
-        x_axis, y_axis = maf_voltage_axes(self.table)
+        x_axis, y_axis = maf_voltage_axes(self.table, catalog=self.source_combo.currentData() is not None, axis_source=self._axis_source)
         self.source_table.set_values(
             shape_maf_values(self.table, selected.flow_values_kg_per_hr),
             x=x_axis,
@@ -353,7 +385,7 @@ class MafScalingDocument(QWidget):
     def _source_changed(self, *_args) -> None:
         source_id = self.source_combo.currentData()
         if source_id is None:
-            record = table_maf_record(self.table)
+            record = table_maf_record(self.table, axis_source=self._axis_source)
             self._set_default_diameters(record.default_tube_diameter_in)
             self.source_details.setText(
                 "Uses a snapshot of the opening table's 256 definition-scaled values as kg/hr."
@@ -362,6 +394,7 @@ class MafScalingDocument(QWidget):
             self._inputs_changed()
             return
         record = get_maf(str(source_id))
+        self._catalog_source = record
         details = [
             part for part in (record.manufacturer, record.part_number, record.variant) if part
         ]
@@ -392,13 +425,14 @@ class MafScalingDocument(QWidget):
         index = self.source_combo.findData(selected_id)
         self.source_combo.setCurrentIndex(index if index >= 0 else 0)
         del blocker
-        self._source_changed()
+        if selected_id is not None and (index < 0 or self._selected_source() != self._catalog_source):
+            self._source_changed()
 
     def _preset_changed(self, *_args) -> None:
         preset = self.preset_combo.currentData()
-        custom = preset is None
+        custom = self.preset_combo.currentIndex() >= 0 and preset is None
         self.pullup_box.setEnabled(custom)
-        if not custom:
+        if preset is not None:
             self.pullup_box.setValue(ELECTRICAL_PRESETS_OHMS[str(preset)])
         self._inputs_changed()
 
@@ -494,6 +528,8 @@ class MafScalingDocument(QWidget):
             target_diameter = self.target_diameter_box.value()
             if source_diameter <= 0 or target_diameter <= 0:
                 raise ValueError("Enter positive source and target inside diameters.")
+            if self.preset_combo.currentIndex() < 0:
+                raise ValueError("Select an ECU preset or enter a custom pull-up resistance.")
             preset_data = self.preset_combo.currentData()
             preset = str(preset_data) if preset_data is not None else None
             pullup = None
@@ -515,6 +551,7 @@ class MafScalingDocument(QWidget):
                 self.table,
                 request,
                 floor_negative=self.floor_negative_check.isChecked(),
+                axis_source=self._axis_source,
             )
         except (MapValidationError, ValueError, KeyError) as exc:
             return self._error(str(exc))
@@ -525,7 +562,7 @@ class MafScalingDocument(QWidget):
         self._stale = False
         self._refresh_source_table(source)
         decimals = self.table.cells[0].scale.decimals()
-        x_axis, y_axis = maf_voltage_axes(self.table)
+        x_axis, y_axis = maf_voltage_axes(self.table, axis_source=self._axis_source)
         self.result_table.set_values(
             preview.proposal.values,
             x=x_axis,
@@ -572,6 +609,8 @@ class MafScalingDocument(QWidget):
         return (
             fingerprint_table(self.table) != self._fingerprint
             or self._current_mode_fingerprint() != self._mode_fingerprint
+            or (self.preview is not None and self._axis_source is not self.table
+                and maf_voltage_axes(self._axis_source)[0] != self.preview.result.voltage_values_v)
         )
 
     def refresh_stale_state(self) -> None:

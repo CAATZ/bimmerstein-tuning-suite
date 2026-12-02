@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ecueditor.ui.design.inputs import NumberBox
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
+    QScrollArea,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -46,8 +47,8 @@ class MafTransferFunctionManager(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("MAF Transfer Function Manager")
-        self.setMinimumSize(1050, 680)
-        self.resize(1180, 760)
+        available = self.screen().availableGeometry()
+        self.resize(min(1180, available.width() - 32), min(760, available.height() - 64))
         self._records = list(list_mafs())
         self._current_id: str | None = None
         self._loading = False
@@ -86,7 +87,7 @@ class MafTransferFunctionManager(QDialog):
         editor_layout.setContentsMargins(8, 0, 0, 0)
         form = QFormLayout()
         self.name_edit = QLineEdit(editor)
-        self.default_diameter_box = QDoubleSpinBox(editor)
+        self.default_diameter_box = NumberBox(editor)
         self.default_diameter_box.setRange(0.25, 20.0)
         self.default_diameter_box.setDecimals(3)
         self.default_diameter_box.setSingleStep(0.25)
@@ -138,7 +139,10 @@ class MafTransferFunctionManager(QDialog):
         splitter.addWidget(left)
         splitter.addWidget(editor)
         splitter.setSizes([280, 880])
-        root.addWidget(splitter, 1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(splitter)
+        root.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save

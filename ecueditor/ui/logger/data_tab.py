@@ -5,7 +5,7 @@ from typing import Sequence
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QTimer, Qt
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QTableView, QVBoxLayout, QWidget
 
-from ecueditor.core.loggerdef.channel import LoggerChannel
+from ecueditor.core.loggerdef.channel import LoggerChannel, conversion_transform
 from ecueditor.core.logger.engine import Sample
 
 
@@ -29,10 +29,21 @@ class DataTabModel(QAbstractTableModel):
         self._pending_rows: set[int] = set()
 
     def set_channels(self, channels: Sequence[LoggerChannel]) -> None:
+        previous = {row.channel.id: row for row in self._rows}
+        rows = []
+        for channel in channels:
+            row = _Row(channel, fmt=channel.conversion.format if channel.conversion else "0.0")
+            old = previous.get(channel.id)
+            if old is not None:
+                factor, offset = conversion_transform(old.channel.conversion, channel.conversion)
+                row.value = None if old.value is None else old.value * factor + offset
+                extrema = [value * factor + offset for value in (old.vmin, old.vmax)
+                           if value is not None]
+                if extrema:
+                    row.vmin, row.vmax = min(extrema), max(extrema)
+            rows.append(row)
         self.beginResetModel()
-        self._rows = [_Row(channel=c,
-                           fmt=(c.conversion.format if c.conversion else "0.0"))
-                      for c in channels]
+        self._rows = rows
         self._index = {c.id: i for i, c in enumerate(channels)}
         self._pending_rows.clear()
         self.endResetModel()
@@ -73,7 +84,6 @@ class DataTabModel(QAbstractTableModel):
             top = self.index(0, self.COL_MIN)
             bot = self.index(len(self._rows) - 1, self.COL_MAX)
             self.dataChanged.emit(top, bot, [Qt.ItemDataRole.DisplayRole])
-        self._pending_rows.clear()
 
     def min_max_for(self, channel_id: str) -> tuple[float | None, float | None]:
         i = self._index.get(channel_id)
@@ -106,7 +116,7 @@ class DataTabModel(QAbstractTableModel):
         val = {self.COL_VALUE: row.value, self.COL_MIN: row.vmin, self.COL_MAX: row.vmax}[col]
         if val is None:
             return ""
-        decimals = row.fmt.split(".", 1)[1].__len__() if "." in row.fmt else 0
+        decimals = len(row.fmt.split(".", 1)[1]) if "." in row.fmt else 0
         return f"{val:.{decimals}f}"
 
 

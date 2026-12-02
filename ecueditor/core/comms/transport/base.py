@@ -80,8 +80,7 @@ def open_best_transport(port: str | None = None) -> "Transport":
         t = probe()
         if t is not None:
             return t
-    raise CommsError("no serial backend available; install pyserial or ftd2xx, "
-                     "or use ReplayTransport for tests")
+    raise CommsError("No serial backend available. Install pyserial or ftd2xx.")
 
 def list_ports() -> list[str]:
     ports: list[str] = []

@@ -81,6 +81,8 @@ class InjectorAnalysis:
 
     def _regress(self):
         xs = np.array([p[0] for p in self.points], dtype=float)
+        if len(xs) < 2 or xs.min() == xs.max():
+            return None
         ys = np.array([p[1] for p in self.points], dtype=float)
         slope, intercept = np.polyfit(xs, ys, 1)      # coeff[0]=slope, coeff[1]=intercept
         return float(slope), float(intercept)
@@ -89,8 +91,9 @@ class InjectorAnalysis:
         corrections: dict[str, float] = {}
         fit_x: tuple[float, ...] = ()
         fit_y: tuple[float, ...] = ()
-        if len(self.points) >= 2:
-            slope, intercept = self._regress()
+        fit = self._regress()
+        if fit is not None:
+            slope, intercept = fit
             flow = slope * 1000.0 * 60.0
             latency = -intercept / slope if slope != 0 else 0.0
             corrections = {"slope_cc_per_ms": slope, "intercept_cc": intercept,
@@ -108,13 +111,20 @@ class InjectorAnalysis:
         call stacks the latency offset again on top of the last write. Returns advisory notes."""
         if len(self.points) < 2:
             raise ValueError("need >= 2 points before apply_to_rom()")
-        slope, intercept = self._regress()
+        fit = self._regress()
+        if fit is None:
+            raise ValueError("Record at least two distinct injector pulse widths before applying.")
+        slope, intercept = fit
         flow = slope * 1000.0 * 60.0
         latency = -intercept / slope if slope != 0 else 0.0
         notes: list[str] = []
 
         # Flow scaling: SET a configurable target; the default table name is absent in MS41 (fact base 7.4).
         flow_tbl = next((rom.tables[n] for n in self.flow_table_candidates if n in rom.tables), None)
+        lat = rom.tables.get(self.latency_table)
+        for table in (flow_tbl, lat):
+            if table is not None:
+                table.require_editable()
         if flow_tbl is None:
             notes.append(f"Injector: flow-scaling table not found "
                          f"(tried {', '.join(self.flow_table_candidates)}); flow={flow:.1f} cc/min not written")
@@ -124,8 +134,7 @@ class InjectorAnalysis:
             notes.append(f"Injector: set flow scaling {flow:.1f} cc/min in {flow_tbl.name!r}")
 
         # Latency: ADD the offset to each dead-time cell, shifting the curve.
-        if self.latency_table in rom.tables:
-            lat = rom.tables[self.latency_table]
+        if lat is not None:
             for cell in lat.cells:
                 cell.set_real(cell.real() + latency)
             notes.append(f"Injector: added latency offset {latency:.3f} ms to {self.latency_table!r}")

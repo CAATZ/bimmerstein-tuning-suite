@@ -15,7 +15,7 @@ def _scale_from(sd: ScaleDef | None) -> Scale:
         return Scale()
     return Scale(units=sd.units, expression=sd.expression, to_byte=sd.to_byte,
                  format=sd.format, fine_increment=sd.fine_increment,
-                 coarse_increment=sd.coarse_increment)
+                 coarse_increment=sd.coarse_increment, affine=sd.affine)
 
 class Table:
     def __init__(self, definition: TableDef, cells: list[DataCell],
@@ -52,11 +52,18 @@ class Table:
         if self.y_axis is not None and self.y_axis.needs_write():
             return True
         return False
+    def require_editable(self) -> None:
+        if self.definition.locked:
+            raise TableError(f"table {self.name!r} is locked by its definition")
+
     def undo_all(self) -> None:
+        self.require_editable()
         for c in self.cells: c.undo()
         if self.x_axis is not None: self.x_axis.undo_all()
         if self.y_axis is not None: self.y_axis.undo_all()
     def set_revert_point(self, *, pending_write: bool = True) -> None:
+        if pending_write:  # Save/reload maintenance must also reset locked aliases.
+            self.require_editable()
         for c in self.cells: c.set_revert_point(pending_write=pending_write)
         if self.x_axis is not None:
             self.x_axis.set_revert_point(pending_write=pending_write)
@@ -100,11 +107,28 @@ class Table:
         # Idempotent paste: to_text formats at display precision (lossy), so round-tripping an
         # unchanged value via to_raw can land on a neighbour byte and spuriously mark the cell
         # changed (drives the red/blue edit shading). Skip a value that displays identically.
-        val = float(text)
+        val = cell.scale.parse_value(text)
         if cell.scale.format_value(val) != cell.scale.format_value(cell.real()):
             cell.set_real(val)
 
     def paste_text(self, text: str, anchor: int = 0) -> None:
+        self.require_editable()
+        before = [
+            (cell, cell.raw)
+            for table in (self, self.x_axis, self.y_axis)
+            if table is not None
+            for cell in table.cells
+        ]
+        try:
+            self._paste_text(text, anchor)
+        except Exception:
+            # Restore through the normal callbacks so live ROM bytes and aliases agree.
+            for cell, raw in before:
+                if cell.raw != raw:
+                    cell.set_raw(raw, clamp=False)
+            raise
+
+    def _paste_text(self, text: str, anchor: int) -> None:
         lines = text.splitlines()
         table_header = bool(lines and lines[0].startswith("[Table"))
         if table_header:
@@ -158,24 +182,11 @@ class Table:
         _write_table(self, image, memory_model, endian_default)
 
     def resync(self, image: bytearray, memory_model: MemoryModel, endian_default: str) -> None:
-        """Re-read every cell with real storage backing (own cells + x_axis/y_axis sub-table
-        cells; static/label axes with no storageaddress are skipped, mirroring write_back) from
-        `image`. A cell whose `raw` no longer matches the bytes now in `image` gets BOTH `raw`
-        and `original` set to that value.
+        """Refresh storage-backed data and axes after bytearray changes.
 
-        Called by RomImage.flush() after the write-back pass so that two live Table objects
-        aliasing the same storage bytes end up agreeing:
-          - a cell the caller edited and just wrote is already byte-identical to `image` ->
-            untouched -> `original` still holds the load-time value -> is_changed() stays True.
-          - an aliased twin cell nobody edited differs from the now-updated `image` -> both
-            `raw` and `original` move to the new bytes -> it reads correctly and as unchanged.
-          - on a same-byte conflict between two live tables edited to different values, the
-            write-back pass's last writer (materialization order, i.e. dict/definition order)
-            wins in `image`; this pass then pulls every other table's cell up to that winning
-            value (its raw/original both become the winner, so it stops reading as changed).
-            Deterministic, order-derived from RomImage._tables iteration order.
-        Cells over non-aliased addresses are never perturbed: after write-back their raw is
-        already byte-identical to image, so the "differs" check never fires for them.
+        Changed bytes replace both raw and revert values; byte-identical cells keep
+        their current edit state. Normal ROM edits already synchronize aliases live.
+        Static axes have no storage and are skipped.
         """
         _resync_table(self, image, memory_model, endian_default)
 
@@ -184,20 +195,42 @@ class Table2D(Table): ...
 class Table3D(Table): ...
 
 class SwitchTable(Table):
+    def __init__(self, definition: TableDef, cells: list[DataCell], *, endian_default: str = "little") -> None:
+        super().__init__(definition, cells)
+        storage_type = definition.storage_type or "uint8"
+        width = storage.storage_width(storage_type)
+        little = _little_endian(definition.endian, endian_default)
+        self.presets: dict[str, tuple[int, ...]] = {}
+        for name, text in definition.states:
+            try:
+                data = bytes(int(token, 16) for token in text.split())
+            except ValueError:
+                continue
+            if len(data) == len(cells) * width:
+                self.presets[name] = tuple(
+                    storage.read_int(data, offset, storage_type, little)
+                    for offset in range(0, len(data), width)
+                )
+
     def active_state(self) -> str | None:
-        cur = bytes(c.raw for c in self.cells)
-        for name, hexdata in self.definition.states:
-            if bytes(int(b, 16) for b in hexdata.split()) == cur:
-                return name
-        return None
+        current = tuple(cell.raw for cell in self.cells)
+        return next((name for name, values in self.presets.items() if values == current), None)
+
+    def set_state(self, name: str) -> None:
+        self.require_editable()
+        for cell, value in zip(self.cells, self.presets[name], strict=True):
+            cell.set_raw(value)
 
 class BitwiseSwitchTable(Table):
     def _mask(self, name: str) -> int:
         pos = dict(self.definition.bits)[name]
-        return 1 << pos
+        mask = 1 << pos
+        # Extend the sign bit so toggling it preserves the cell's signed representation.
+        return -mask if -mask == self.cells[0].storage_min else mask
     def bit_value(self, name: str) -> bool:
         return bool(self.cells[0].raw & self._mask(name))
     def set_bit(self, name: str, on: bool) -> None:
+        self.require_editable()
         m = self._mask(name)
         self.cells[0].set_raw((self.cells[0].raw | m) if on else (self.cells[0].raw & ~m), clamp=False)
 
@@ -313,7 +346,8 @@ def _build_axis(axis: AxisDef | None, role: str, definition: TableDef, image,
                  for v in values]
         axis_def = TableDef(name=axis_name, type="1D", category=None, storage_address=None,
                             storage_type=axis.storage_type, endian=axis.endian, size_x=len(values), size_y=1,
-                            scale=axis.scale, x_axis=None, y_axis=None, logparam=axis.logparam)
+                            scale=axis.scale, x_axis=None, y_axis=None, logparam=axis.logparam,
+                            locked=definition.locked)
         return Table1D(axis_def, cells)
 
     if axis.storage_address is None:
@@ -333,7 +367,8 @@ def _build_axis(axis: AxisDef | None, role: str, definition: TableDef, image,
     # Resolved endian is baked into the synthetic definition so _write_table doesn't need to re-derive it.
     axis_def = TableDef(name=axis_name, type="1D", category=None, storage_address=axis.storage_address,
                         storage_type=storage_type, endian="little" if little else "big", size_x=size, size_y=1,
-                        scale=axis.scale, x_axis=None, y_axis=None, logparam=axis.logparam)
+                        scale=axis.scale, x_axis=None, y_axis=None, logparam=axis.logparam,
+                        locked=definition.locked)
     return Table1D(axis_def, cells)
 
 def _switch_byte_count(definition: TableDef) -> int:
@@ -386,7 +421,7 @@ def _build_switch_table(definition: TableDef, image, memory_model: MemoryModel,
     cells = _read_cells(
         image, memory_model, definition.storage_address, count, storage_type, little, scale
     )
-    return SwitchTable(definition, cells)
+    return SwitchTable(definition, cells, endian_default=endian_default)
 
 def _build_bitwise_table(definition: TableDef, image, memory_model: MemoryModel,
                          endian_default: str) -> BitwiseSwitchTable:

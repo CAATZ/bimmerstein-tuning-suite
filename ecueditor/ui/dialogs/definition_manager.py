@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget,
                                QListWidgetItem, QPushButton, QDialogButtonBox, QLabel,
-                               QAbstractItemView, QFileDialog)
+                               QAbstractItemView, QFileDialog, QMessageBox)
 from PySide6.QtCore import Signal, Qt
 from ecueditor.core.defs.library import DefinitionLibrary
 
@@ -11,8 +11,9 @@ from ecueditor.core.defs.library import DefinitionLibrary
 class DefinitionManagerDialog(QDialog):
     applied = Signal(object)
 
-    def __init__(self, paths: list[str], parent=None) -> None:
+    def __init__(self, paths: list[str], parent=None, *, settings=None) -> None:
         super().__init__(parent)
+        self._settings = settings
         self.setWindowTitle("Definition Manager")
         self.resize(560, 320)
         lay = QVBoxLayout(self)
@@ -51,7 +52,7 @@ class DefinitionManagerDialog(QDialog):
 
     def _on_add(self) -> None:
         fn, _ = QFileDialog.getOpenFileName(self, "Add definition file", "",
-                                            "Definitions (*.xml);;All files (*)")
+                                            "ECU definitions (*.xml *.xdf);;All files (*)")
         if fn:
             self.add_path(fn)
 
@@ -67,17 +68,31 @@ class DefinitionManagerDialog(QDialog):
             item = self.list.item(i)
             name = Path(st.path).name
             if st.ok:
-                item.setText(f"✓  {name} — {st.rom_count} ROM defs   ({st.path})")
+                skipped = f", {len(st.warnings)} skipped" if st.warnings else ""
+                item.setText(f"✓  {name} — {st.rom_count} ROM defs{skipped}   ({st.path})")
             else:
                 item.setText(f"✗  {name} — {st.error}   ({st.path})")
-            item.setToolTip(str(st.path))
+            item.setToolTip("\n".join((str(st.path), *st.warnings)))
 
     def status_texts(self) -> list[str]:
         return [self.list.item(i).text() for i in range(self.list.count())]
 
     # --- apply ---------------------------------------------------------------------
-    def apply(self) -> None:
-        self.applied.emit(DefinitionLibrary(self.paths()))
+    def apply(self) -> bool:
+        from dataclasses import replace
+        from ecueditor.core.settings import save_settings
+        paths = self.paths()
+        library = DefinitionLibrary(paths)
+        if self._settings is not None:
+            try:
+                save_settings(replace(self._settings, definition_paths=paths))
+            except OSError as exc:
+                QMessageBox.warning(self, "Could not save definitions", str(exc))
+                return False
+            self._settings.definition_paths = paths
+        self.applied.emit(library)
+        return True
 
     def _on_ok(self) -> None:
-        self.apply(); self.accept()
+        if self.apply():
+            self.accept()

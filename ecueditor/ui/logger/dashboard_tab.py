@@ -4,7 +4,7 @@ from typing import Sequence, cast
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QGridLayout, QScrollArea, QVBoxLayout, QWidget
 
-from ecueditor.core.loggerdef.channel import LoggerChannel
+from ecueditor.core.loggerdef.channel import LoggerChannel, conversion_transform
 from ecueditor.core.logger.engine import Sample
 from ecueditor.core.settings import EditorSettings
 from ecueditor.ui.logger.gauges import GaugeBase, STYLES, make_gauge
@@ -56,18 +56,30 @@ class DashboardTab(QWidget):
             self._styles.update(settings.gauge_styles)
 
     def _apply_stored_threshold(self, cid: str, g: GaugeBase) -> None:
-        """Re-apply a persisted warn threshold to a freshly built gauge -- used by both
-        `_place_gauge` (first build) and `_rebuild_gauge` (style change) so a style rebuild
-        never silently drops the channel's warn threshold."""
+        """Restore the saved threshold in the displayed units."""
         if self._settings is None:
             return
         spec = self._settings.warn_thresholds.get(cid)
         if spec is not None and len(spec) == 2:
             mode, value = spec
             if isinstance(mode, str) and isinstance(value, (int, float)):
-                g.set_threshold(mode, float(value))
+                channel = self._channels[cid]
+                original = channel.conversions[0] if channel.conversions else channel.conversion
+                factor, offset = conversion_transform(original, channel.conversion)
+                if factor < 0:
+                    mode = "below" if mode == "above" else "above"
+                g.set_threshold(mode, float(value) * factor + offset)
 
     def set_channels(self, channels: Sequence[LoggerChannel]) -> None:
+        old_gauges = dict(self.gauges)
+        transforms = {
+            channel.id: conversion_transform(self._channels[channel.id].conversion, channel.conversion)
+            for channel in channels if channel.id in self._channels
+        }
+        self._pending = {
+            cid: value * transforms[cid][0] + transforms[cid][1]
+            for cid, value in self._pending.items() if cid in transforms
+        }
         while self._grid.count():
             item = self._grid.takeAt(0)
             if item is None:
@@ -80,6 +92,8 @@ class DashboardTab(QWidget):
         self._current_columns = self._columns_for_width(self._scroll.viewport().width())
         for i, ch in enumerate(channels):
             self._place_gauge(ch.id, i)
+            if ch.id in old_gauges:
+                self.gauges[ch.id].copy_state_from(old_gauges[ch.id], *transforms[ch.id])
         self._reflow_for_width(self._scroll.viewport().width())
 
     def _place_gauge(self, cid: str, index: int) -> None:
@@ -116,8 +130,7 @@ class DashboardTab(QWidget):
         self._reflow_for_width(self._scroll.viewport().width())
 
     def _wire_gauge(self, cid: str, g: GaugeBase) -> None:
-        """Shared signal wiring so set_channels() and the rebuild path stay in sync (Task 7).
-        Task 8 adds settings persistence on top of these same hooks."""
+        """Connect gauge controls to their channel."""
         g.resetMinMaxRequested.connect(g.reset_min_max)
         g.thresholdChangeRequested.connect(
             lambda payload, cid=cid: self._on_threshold_changed(cid, payload))
@@ -136,7 +149,12 @@ class DashboardTab(QWidget):
             mode, value = payload
             g.set_threshold(mode, value)
             if self._settings is not None:
-                self._settings.warn_thresholds[cid] = [mode, float(value)]
+                channel = self._channels[cid]
+                original = channel.conversions[0] if channel.conversions else channel.conversion
+                factor, offset = conversion_transform(channel.conversion, original)
+                if factor < 0:
+                    mode = "below" if mode == "above" else "above"
+                self._settings.warn_thresholds[cid] = [mode, float(value) * factor + offset]
         self._save()
 
     def _on_style_changed(self, cid: str, style: str) -> None:
@@ -147,8 +165,7 @@ class DashboardTab(QWidget):
         self._save()
 
     def _rebuild_gauge(self, cid: str) -> None:
-        """Replace one gauge in-place (same grid cell) with its currently tracked style,
-        re-applying the persisted warn threshold (a style change must not drop it)."""
+        """Replace the gauge in its current grid cell, keeping its readings and alarm."""
         old = self.gauges.get(cid)
         ch = self._channels.get(cid)
         if old is None or ch is None:
@@ -161,7 +178,7 @@ class DashboardTab(QWidget):
         old.deleteLater()
         g = make_gauge(self._style_for(cid), ch.name, ch.conversion)
         self._wire_gauge(cid, g)
-        self._apply_stored_threshold(cid, g)
+        g.copy_state_from(old, 1.0, 0.0)
         self.gauges[cid] = g
         self._grid.addWidget(g, row, col, rspan, cspan)
 
@@ -192,4 +209,8 @@ class DashboardTab(QWidget):
                 cur = STYLES[0]
             nxt = STYLES[(STYLES.index(cur) + 1) % len(STYLES)]
             self._styles[cid] = nxt
+            if self._settings is not None:
+                self._settings.gauge_styles[cid] = nxt
             self._rebuild_gauge(cid)
+        if self.gauges:
+            self._save()

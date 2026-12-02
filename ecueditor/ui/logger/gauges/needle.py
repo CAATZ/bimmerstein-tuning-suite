@@ -12,7 +12,7 @@ _EVEN_TICKS = 5
 
 class NeedleGauge(GaugeBase):
     def _tick_fractions(self) -> list[float]:
-        """Fractions (0..1 along the 270-degree sweep) at which to draw a tick mark."""
+        """Fractions (0..1 along the 180-degree sweep) at which to draw a tick mark."""
         explicit_range = self._explicit_min is not None and self._explicit_max is not None
         span = self.gauge_max - self.gauge_min
         if span <= 0:

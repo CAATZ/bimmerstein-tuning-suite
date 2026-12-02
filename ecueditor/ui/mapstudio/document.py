@@ -1,13 +1,13 @@
 from __future__ import annotations
+from ecueditor.ui.design.inputs import ChoiceBox, NumberBox
 
 import re
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -87,32 +87,6 @@ def _calibration_equal(left: CalibrationData, right: CalibrationData) -> bool:
     if isinstance(left, CurveData) and isinstance(right, CurveData):
         return _curve_equal(left, right)
     return False
-
-
-def _clipboard_fills_grid(text: str, rows: int, columns: int) -> bool:
-    lines = text.splitlines()
-    if not lines:
-        return False
-    header = lines[0].strip()
-    if header.startswith("["):
-        lines = lines[1:]
-    if header == "[Table3D]" and lines and lines[0].startswith("\t"):
-        lines = lines[1:]
-    elif header in {"[Table1D]", "[Table2D]"} and lines:
-        lines = lines[-1:]
-    if len(lines) < rows:
-        return False
-    for line in lines[:rows]:
-        tokens = line.split("\t")
-        if len(tokens) < columns:
-            return False
-        try:
-            values = [float(token) for token in tokens[-columns:]]
-        except ValueError:
-            return False
-        if not np.all(np.isfinite(values)):
-            return False
-    return True
 
 
 def _synchronize_map_values(
@@ -283,7 +257,6 @@ class MapStudioDocument(QWidget):
         self._visual_windows: list[QDialog] = []
         self._updating_table = False
         self._updating_axis_fields = False
-        self._complete_grid_paste = False
         self._automatic_x_bounds: tuple[float, float] = (
             float(self.snapshot.x[0]),
             float(self.snapshot.x[-1]),
@@ -325,18 +298,24 @@ class MapStudioDocument(QWidget):
         heading.setSpacing(1)
         title = QLabel(self.table.name)
         title.setObjectName("frameTitle")
+        title.setToolTip(self.table.name)
         title_font = QFont(self.font())
         title_font.setPointSize(14)
         title_font.setWeight(QFont.Weight.DemiBold)
         title.setFont(title_font)
         subtitle = QLabel("Map Studio · local resampling workspace")
+        self.header_subtitle = subtitle
         subtitle.setObjectName("mapStudioSubtitle")
+        subtitle.setWordWrap(True)
         heading.addWidget(title)
         heading.addWidget(subtitle)
         header_layout.addLayout(heading, 1)
         sx, sy = self.table.shape()
-        header_layout.addWidget(Chip("MAP STUDIO", "accent"))
-        dimension_text = f"{sx} × {sy} MAP" if sy > 1 else f"{sx} POINT CURVE"
+        self.studio_chip = Chip("MAP STUDIO", "accent")
+        header_layout.addWidget(self.studio_chip)
+        dimension_text = (
+            f"{self.snapshot.x.size} POINT CURVE" if self.snapshot.kind == "curve" else f"{sx} × {sy} MAP"
+        )
         self.dimension_chip = Chip(dimension_text, "neutral")
         header_layout.addWidget(self.dimension_chip)
         self.workspace_chip = Chip("LOCAL", "info")
@@ -415,6 +394,7 @@ class MapStudioDocument(QWidget):
         workspace_layout.setSpacing(6)
 
         panel_header = QWidget(workspace)
+        self.panel_header = panel_header
         panel_header.setObjectName("mapStudioPanelHeader")
         panel_layout = QHBoxLayout(panel_header)
         panel_layout.setContentsMargins(2, 0, 2, 0)
@@ -427,6 +407,7 @@ class MapStudioDocument(QWidget):
             "Select a contiguous region to define the interpolation source."
         )
         self.panel_subtitle_label.setObjectName("mapStudioPanelSubtitle")
+        self.panel_subtitle_label.setWordWrap(True)
         panel_text.addWidget(self.panel_title_label)
         panel_text.addWidget(self.panel_subtitle_label)
         panel_layout.addLayout(panel_text, 1)
@@ -588,7 +569,7 @@ class MapStudioDocument(QWidget):
         self.inspector_scroll.setWidgetResizable(True)
         self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.inspector_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         self.inspector_scroll.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
@@ -640,7 +621,7 @@ class MapStudioDocument(QWidget):
         target_layout = QVBoxLayout(target_group)
         target_layout.setContentsMargins(9, 13, 9, 8)
         target_layout.setSpacing(5)
-        self.target_mode = QComboBox()
+        self.target_mode = ChoiceBox()
         self.target_mode.addItem("Automatic range", "auto")
         self.target_mode.addItem("Custom axes", "custom")
         target_layout.addWidget(self.target_mode)
@@ -727,8 +708,8 @@ class MapStudioDocument(QWidget):
         method_layout.setContentsMargins(9, 13, 9, 8)
         method_layout.setSpacing(5)
         method_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.method_combo = QComboBox()
-        self.boundary_combo = QComboBox()
+        self.method_combo = ChoiceBox()
+        self.boundary_combo = ChoiceBox()
         self.method_combo.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
@@ -786,20 +767,22 @@ class MapStudioDocument(QWidget):
         self.status_chip = Chip("READY", "neutral")
         self.status_label = QLabel()
         self.status_label.setObjectName("mapStudioStatus")
-        self.status_label.setWordWrap(False)
+        self.status_label.setWordWrap(True)
         self.status_label.setMinimumWidth(0)
         self.status_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self.reload_button = QPushButton("Reload Source")
         self.reload_button.setIcon(icon("refresh"))
+        self.reload_button.setToolTip("Reload source table")
         self.apply_button = QPushButton(f"Apply to {self.table.name}")
         self.apply_button.setIcon(icon("check"))
         self.apply_button.setProperty("buttonRole", "primary")
         bottom.addWidget(self.status_chip)
-        bottom.addWidget(self.status_label, 1)
+        bottom.addStretch(1)
         bottom.addWidget(self.reload_button)
         bottom.addWidget(self.apply_button)
+        root.addWidget(self.status_label)
         root.addWidget(footer)
 
         self.capture_button.clicked.connect(self.capture_source_region)
@@ -865,8 +848,38 @@ class MapStudioDocument(QWidget):
     def sizeHint(self) -> QSize:
         return content_sized_document_hint(self, self.splitter, self.inspector_scroll)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not hasattr(self, "apply_button"):
+            return
+        narrow = self.width() < self.fontMetrics().averageCharWidth() * 80
+        short = narrow and self.height() < self.fontMetrics().lineSpacing() * 22
+        self.studio_chip.setVisible(not narrow)
+        self.workspace_chip.setVisible(not narrow)
+        self.edit_hint.setVisible(not narrow)
+        self.header_subtitle.setVisible(not short)
+        self.panel_header.setVisible(not short)
+        tool_style = (
+            Qt.ToolButtonStyle.ToolButtonIconOnly if narrow
+            else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        for button in (
+            self.anomaly_button, self.repair_button, self.smooth_button, self.undo_button,
+            self.redo_button, self.visualize_button, self.safety_button,
+        ):
+            button.setToolButtonStyle(tool_style)
+        orientation = Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal
+        self.inspector_scroll.setMinimumWidth(0 if narrow else 270)
+        self.inspector_scroll.setMaximumWidth(16777215 if narrow else 330)
+        if self.splitter.orientation() != orientation:
+            self.splitter.setOrientation(orientation)
+            self.splitter.setSizes([1, 1] if narrow else [720, 290])
+        self.reload_button.setText("Reload" if narrow else "Reload Source")
+        self.apply_button.setText("Apply" if narrow else f"Apply to {self.table.name}")
+        self.apply_button.setToolTip(f"Apply to {self.table.name}")
+
     def minimumSizeHint(self) -> QSize:
-        return QSize(680, 420)
+        return QSize(320, 240)
 
     def _axis_formatters(self):
         def formatter(axis):
@@ -958,7 +971,7 @@ class MapStudioDocument(QWidget):
             self.edit_hint.setText("Read-only calibration")
 
     def copy_active_selection(self) -> bool:
-        dimension = "3D" if self.table.shape()[1] > 1 else "1D"
+        dimension = "1D" if self.snapshot.kind == "curve" else "3D"
         text = self._active_table().copy_selection_text(dimension)
         if not text:
             self.status_label.setText("Select one or more cells to copy.")
@@ -981,14 +994,7 @@ class MapStudioDocument(QWidget):
     def paste_active(self) -> bool:
         active = self._active_table()
         before = active.values()
-        text = QApplication.clipboard().text()
-        self._complete_grid_paste = _clipboard_fills_grid(
-            text, active.rowCount(), active.columnCount()
-        )
-        try:
-            count = active.paste_values_text(text)
-        finally:
-            self._complete_grid_paste = False
+        count = active.paste_values_text(QApplication.clipboard().text())
         if count < 1:
             if self.status_chip.text() != "CHECK INPUT":
                 self.status_label.setText(
@@ -1128,6 +1134,7 @@ class MapStudioDocument(QWidget):
         if 0 <= index < len(titles):
             self.panel_title_label.setText(titles[index])
             self.panel_subtitle_label.setText(subtitles[index])
+            tooltip = subtitles[index]
             state = states[index]
             kind = "neutral"
             if index == 1:
@@ -1139,10 +1146,12 @@ class MapStudioDocument(QWidget):
                 extrapolated = int(np.count_nonzero(mask)) if mask is not None else 0
                 if extrapolated:
                     state = f"RESULT · {extrapolated} OUTSIDE"
+                    tooltip += f" {extrapolated} outside the source range."
                     kind = "warn"
                 else:
                     kind = "ok"
             self.panel_state_chip.setText(state)
+            self.tabs.setTabToolTip(index, tooltip)
             self.panel_state_chip.set_kind(kind)
             (self.source_legend, self.result_legend, self.changes_legend)[index].refresh()
             self._refresh_edit_actions()
@@ -1167,7 +1176,7 @@ class MapStudioDocument(QWidget):
 
     @staticmethod
     def _number_box() -> QDoubleSpinBox:
-        box = QDoubleSpinBox()
+        box = NumberBox()
         box.setDecimals(8)
         box.setRange(-1.0e12, 1.0e12)
         box.setSingleStep(1.0)
@@ -1175,6 +1184,7 @@ class MapStudioDocument(QWidget):
 
     def _load_snapshot(self, initial_selection=None) -> None:
         self.snapshot = snapshot_table(self.table)
+        self._clear_result()
         self._status_before_stale = None
         decimals = self.table.cells[0].scale.decimals()
         if self.snapshot.kind == "map":
@@ -1231,7 +1241,6 @@ class MapStudioDocument(QWidget):
         self.source_region = self._region_from_logical_selection(initial_selection)
         if self.source_region is not None:
             self._select_source_region()
-        self._clear_result()
         self._stale = False
         if self.source_region is None:
             self.source_summary_label.setText("NO SOURCE CAPTURED")
@@ -1289,6 +1298,15 @@ class MapStudioDocument(QWidget):
         self._resampling_settings_changed()
 
     def _configure_axis_inputs(self) -> None:
+        self.target_mode.setEnabled(self.snapshot.x_editable or self.snapshot.y_editable)
+        for editable, controls in (
+            (self.snapshot.x_editable, (self.x_min, self.x_max, self.target_x_text)),
+            (self.snapshot.y_editable, (self.y_min, self.y_max, self.target_y_text)),
+        ):
+            for control in controls:
+                control.setEnabled(editable)
+                if not editable:
+                    control.setToolTip("The opening table uses fixed breakpoints for this axis.")
         sx, _sy = self.table.shape()
         x_axis = self.table.x_axis
         if self.snapshot.kind == "curve" and sx == 1 and self.table.y_axis is not None:
@@ -1300,7 +1318,7 @@ class MapStudioDocument(QWidget):
             scale = axis.cells[0].scale
             for box in boxes:
                 box.setDecimals(scale.decimals())
-                box.setSingleStep(scale.fine_increment)
+                box.setSingleStep(max(scale.fine_increment, 10.0 ** -box.decimals()))
             detail = f"{axis.name} ({scale.units})" if scale.units else axis.name
             label.setToolTip(detail)
 
@@ -1335,6 +1353,17 @@ class MapStudioDocument(QWidget):
     def _resampling_settings_changed(self, *_args) -> None:
         if self.result is None and self.curve_result is None:
             return
+        sender = self.sender()
+        if sender in (self.method_combo, self.boundary_combo, self.target_mode) and self._result_history.can_undo:
+            if QMessageBox.question(self, "Discard edited result?",
+                                    "Changing this setting discards your edited result. Continue?",
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                with QSignalBlocker(sender):
+                    sender.setCurrentIndex(self._preview_choices[sender])
+                if sender is self.target_mode:
+                    self._target_mode_changed()
+                return
         self._clear_result()
         self.status_label.setText(
             "Resampling settings changed. Generate a new preview."
@@ -1570,6 +1599,7 @@ class MapStudioDocument(QWidget):
         try:
             source = self._selected_source()
             target_x, target_y = self._target_axes()
+            self._preview_choices = {combo: combo.currentIndex() for combo in (self.method_combo, self.boundary_combo, self.target_mode)}
             method = str(self.method_combo.currentData())
             boundary = str(self.boundary_combo.currentData())
             if isinstance(source, MapData):
@@ -1621,6 +1651,7 @@ class MapStudioDocument(QWidget):
                     target_x,
                     method=method,
                     boundary=boundary,
+                    allow_padded_target=not self.snapshot.x_editable,
                 )
                 proposal = quantize_table_proposal(
                     self.table,
@@ -1750,7 +1781,7 @@ class MapStudioDocument(QWidget):
                 synchronized = _synchronize_map_values(
                     self.source_data,
                     proposal.values,
-                    complete_grid=self._complete_grid_paste,
+                    complete_grid=self.source_table.pasting_full_grid,
                 )
                 # Mirrored physical padding cells are part of the same logical
                 # calibration bin. Quantize the complete synchronized proposal once
@@ -1765,7 +1796,7 @@ class MapStudioDocument(QWidget):
                 synchronized = _synchronize_curve_values(
                     self.curve_source,
                     proposal.values,
-                    complete_grid=self._complete_grid_paste,
+                    complete_grid=self.source_table.pasting_full_grid,
                 )
                 proposal = quantize_table_proposal(self.table, synchronized)
                 self.curve_source = CurveData(
@@ -1795,7 +1826,7 @@ class MapStudioDocument(QWidget):
                 synchronized = _synchronize_map_values(
                     self.result.map_data,
                     proposal.values,
-                    complete_grid=self._complete_grid_paste,
+                    complete_grid=self.result_table.pasting_full_grid,
                 )
                 proposal = quantize_table_proposal(self.table, synchronized)
                 current = MapData(
@@ -1809,7 +1840,7 @@ class MapStudioDocument(QWidget):
                 synchronized = _synchronize_curve_values(
                     self.curve_result.curve_data,
                     proposal.values,
-                    complete_grid=self._complete_grid_paste,
+                    complete_grid=self.result_table.pasting_full_grid,
                 )
                 proposal = quantize_table_proposal(self.table, synchronized)
                 current = CurveData(
@@ -2214,7 +2245,7 @@ class MapStudioDocument(QWidget):
 
     def request_apply(self) -> None:
         self.refresh_stale_state()
-        if self._stale:
+        if self.table.definition.locked or self._stale:
             return
         try:
             if self.result is not None:

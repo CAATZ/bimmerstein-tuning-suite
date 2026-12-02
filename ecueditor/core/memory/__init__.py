@@ -25,7 +25,7 @@ def image_size_compatible(romid: RomId, image_size: int) -> bool:
     declared = romid.filesize
     if declared is None:
         return True
-    return image_size == declared or (declared == _CAL and image_size == _FULL)
+    return image_size == declared or (declared == _CAL and image_size == _FULL and romid.is_ms41)
 
 
 def _require_compatible_image_size(romid: RomId, image_size: int) -> None:
@@ -38,20 +38,16 @@ def _require_compatible_image_size(romid: RomId, image_size: int) -> None:
             f"{romid.xmlid!r}, which declares {declared:,} bytes"
         )
 
-def _is_24kb_framed(romid: RomId) -> bool:
-    # A romid whose declared filesize is the 24 KB CAL uses CAL-relative storageaddresses.
-    return romid.filesize == _CAL
-
 def model_for_match(romid: RomId, image_size: int) -> MemoryModel:
     _require_compatible_image_size(romid, image_size)
-    if _is_24kb_framed(romid) and image_size == _FULL:
+    if romid.filesize == _CAL and image_size == _FULL:
         return MS41FullReadModel()     # CAL-relative SA in a 256 KB image needs fo()
     return DirectMemoryModel()          # 24 KB image, or a 256 KB-framed romid with raw offsets
 
 def probe_offset(romid: RomId, image_size: int) -> int:
     _require_compatible_image_size(romid, image_size)
     addr = romid.internal_id_address or 0
-    if _is_24kb_framed(romid) and image_size == _FULL:
+    if romid.filesize == _CAL and image_size == _FULL:
         return (0x10000 + addr) ^ 0x4000   # probe the id bytes at fo(addr) in a full read
     return addr                             # raw probe otherwise
 

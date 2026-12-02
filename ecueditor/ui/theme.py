@@ -78,13 +78,20 @@ def apply_theme(app: QApplication, theme: str) -> None:
     native_palette = _native_palette(app)
     native_font = _native_font(app)
     if t is None:
-        app.setStyleSheet("")
+        # Removing the stylesheet repolishes open Windows docks with this palette.
         app.setPalette(native_palette)
+        app.setStyleSheet("")
         app.setFont(native_font)
     else:
+        stylesheet = render_qss(t, icon_path)
+        current_stylesheet = app.styleSheet()
+        if current_stylesheet and current_stylesheet != stylesheet:
+            # Release Qt's previous style before it repolishes widgets from closed windows.
+            app.setStyleSheet("")
         app.setPalette(_theme_palette(app, t))
         app.setFont(_grayscale_antialiased_font(native_font))
-        app.setStyleSheet(render_qss(t, icon_path))
+        if current_stylesheet != stylesheet:
+            app.setStyleSheet(stylesheet)
     pg_theme = t or DARK
     try:                                    # pyqtgraph is a gui-extra dep; config is global
         import pyqtgraph as pg

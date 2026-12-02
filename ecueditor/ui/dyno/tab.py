@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ecueditor.ui.design.inputs import ChoiceBox, NumberBox
 from pathlib import Path
 from typing import Sequence
 from PySide6 import QtWidgets
@@ -9,6 +10,7 @@ from ecueditor.core.dyno.profile import CarProfile
 from ecueditor.core.dyno.run import (DynoRun, DynoCapture, DynoEnv, load_run,
                                      ENGINE_SPEED, THROTTLE_ANGLE, VEHICLE_SPEED)
 from ecueditor.core.errors import ECUEditorError
+from ecueditor.core.loggerdef.channel import Conversion, conversion_transform
 from ecueditor.ui.design.theme_manager import current_theme
 
 
@@ -30,10 +32,13 @@ class DynoTab(QtWidgets.QWidget):
         super().__init__(parent)
         self._capture: DynoCapture | None = None
         self._run: DynoRun | None = None
+        self._reference_run: DynoRun | None = None
         self._live_curves: list[pg.PlotDataItem] = []
         self._ref_curves: list[pg.PlotDataItem] = []
         self._profiles: list[CarProfile] = []
         self._kmh = False
+        self._speed_transform = (1.0, 0.0)
+        self._speed_units = ""
         self._et_capture: ETCapture | None = None
         self._et_trace: list[tuple[float, float]] = []   # (elapsed_s, speed) live ET trace
         self._t_trace0 = 0.0
@@ -42,34 +47,36 @@ class DynoTab(QtWidgets.QWidget):
 
         self._record = QtWidgets.QPushButton("Record"); self._record.setCheckable(True)
         self._record.toggled.connect(self._on_record_toggled)
-        self._smoothing = QtWidgets.QComboBox()
+        self._smoothing = ChoiceBox()
         self._smoothing.addItems([str(n) for n in range(5, 20)])   # 5..19
         self._smoothing.setCurrentText("9")                        # default (fact base §4.3)
         self._recalc = QtWidgets.QPushButton("Recalculate")
         self._recalc.clicked.connect(self.recalculate)
 
         # pull configuration (fact base §4.2/§4.4/§4.6)
-        self.profile_combo = QtWidgets.QComboBox()
+        self.profile_combo = ChoiceBox()
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
-        self.gear_combo = QtWidgets.QComboBox()
-        self.tps_min_field = QtWidgets.QDoubleSpinBox()
+        self.gear_combo = ChoiceBox()
+        self.tps_min_field = NumberBox()
         self.tps_min_field.setRange(0.0, 100.0)
         self.tps_min_field.setValue(90.0)   # INFERRED default -- the fact base records only the
                                             # tooltip "less than TPS at WOT"; user-editable
-        self.rpm_min_field = QtWidgets.QDoubleSpinBox()
+        self.rpm_min_field = NumberBox()
         self.rpm_min_field.setRange(0.0, 20000.0); self.rpm_min_field.setDecimals(0)
         self.rpm_min_field.setValue(2000.0)                        # fact base §4.6 default
-        self.rpm_max_field = QtWidgets.QDoubleSpinBox()
+        self.rpm_max_field = NumberBox()
         self.rpm_max_field.setRange(0.0, 20000.0); self.rpm_max_field.setDecimals(0)
         self.rpm_max_field.setValue(6500.0)                        # fact base §4.6 default
-        self.units_combo = QtWidgets.QComboBox()
+        self.units_combo = ChoiceBox()
         self.units_combo.addItems(["Imperial", "Metric"])          # fact base §4.6 toggle
-        self.units_combo.currentIndexChanged.connect(lambda _i: self._relabel_axes())
+        self.units_combo.currentIndexChanged.connect(self._on_units_changed)
         self.dyno_mode_radio = QtWidgets.QRadioButton("Dyno")
         self.dyno_mode_radio.setChecked(True)
         self.et_mode_radio = QtWidgets.QRadioButton("ET")          # fact base §4.5
         self.et_mode_radio.toggled.connect(self._on_mode_toggled)
         self.save_btn = QtWidgets.QPushButton("Save")
+        self.save_btn.setEnabled(False)
+        self.save_btn.setToolTip("Calculate or load a dyno run to save it.")
         self.save_btn.clicked.connect(self._save_clicked)
         self.open_ref_btn = QtWidgets.QPushButton("Open Reference")
         self.open_ref_btn.clicked.connect(self._open_ref_clicked)
@@ -99,10 +106,8 @@ class DynoTab(QtWidgets.QWidget):
         layout.addWidget(self._plot)
         self._relabel_axes()
 
-    # --- Dyno/ET mode switch (review fix): never render a curve against the wrong axes -------
     def _on_mode_toggled(self, _on: bool) -> None:
-        """Clear plotted curves on a mode switch -- they were computed for the OTHER mode's
-        axes. Presentation only: _run/_capture/_et_capture stay reusable (Recalculate etc.)."""
+        """Finish the current recording before changing the plot axes."""
         if self._record.isChecked():
             self._record.blockSignals(True)
             self._record.setChecked(False)
@@ -113,14 +118,26 @@ class DynoTab(QtWidgets.QWidget):
         self._live_curves = []
         self._ref_curves = []
         self._et_trace = []
+        for button in (self._recalc, self.open_ref_btn, self.load_file_btn, self.save_btn):
+            button.setEnabled(not _on)
+        self.save_btn.setEnabled(not _on and self._run is not None)
         self._update_record_enabled()
         self._relabel_axes()
+
+    def _on_units_changed(self, _index: int) -> None:
+        self._relabel_axes()
+        if not self.et_mode():
+            if self._live_curves and self._run is not None:
+                self.set_run(self._run)
+            if self._ref_curves and self._reference_run is not None:
+                self._plot_reference()
 
     # --- axis labels (fact base §4.6: Metric relabels the power axis) ------------------------
     def _relabel_axes(self) -> None:
         if self.et_mode():
             self._plot.setLabel("bottom", "Time (seconds)")        # fact base §4.6 ET relabel
-            self._plot.setLabel("left", "Vehicle Speed")
+            suffix = f" ({self._speed_units})" if self._speed_units else ""
+            self._plot.setLabel("left", f"Vehicle Speed{suffix}")
             return
         self._plot.setLabel("bottom", "Engine Speed (RPM)")
         metric = self.units_metric()
@@ -143,14 +160,6 @@ class DynoTab(QtWidgets.QWidget):
         self._profiles = list(profiles)
         self.profile_combo.clear()
         self.profile_combo.addItems([p.name for p in self._profiles])
-        if not self._profiles:
-            self._record.setEnabled(False)
-            self.status_label.setText(
-                "Missing cars_def.xml — place it next to the logger definition, or set "
-                "cars_def_path in settings.json")
-        else:
-            self._record.setEnabled(True)
-
         self._update_record_enabled()
 
     def _update_record_enabled(self) -> None:
@@ -167,6 +176,14 @@ class DynoTab(QtWidgets.QWidget):
         """True when the vehicle-speed channel reports km/h (the composition root reads the
         logger definition's P9 units). Consumed by ET mode (Task 9)."""
         self._kmh = bool(kmh)
+
+    def set_speed_conversion(self, source: Conversion | None, target: Conversion | None) -> None:
+        """Display ET speed in selected units; capture samples keep definition-default units."""
+        self._speed_transform = conversion_transform(source, target)
+        self._speed_units = target.units if target else ""
+        self._relabel_axes()
+        if self.et_mode() and self._et_trace:
+            self._plot_et_trace()
 
     def selected_profile(self) -> CarProfile | None:
         i = self.profile_combo.currentIndex()
@@ -186,13 +203,26 @@ class DynoTab(QtWidgets.QWidget):
             self.gear_combo.setCurrentIndex(max(0, len(gears) - 3))
 
     def set_run(self, run: DynoRun) -> None:
+        display = run.with_units(self.units_combo.currentText())
         self._run = run
+        self.save_btn.setEnabled(not self.et_mode())
         for c in self._live_curves:
             self._plot.removeItem(c)
         self._live_curves = [
-            self._plot.plot(run.rpm, run.power_hp, pen=_pen(0, width=2)),      # HP / kW
-            self._plot.plot(run.rpm, run.torque_lbft, pen=_pen(1, width=2)),   # TQ / N-m
+            self._plot.plot(display.rpm, display.power_hp, pen=_pen(0, width=2)),      # HP / kW
+            self._plot.plot(display.rpm, display.torque_lbft, pen=_pen(1, width=2)),   # TQ / N-m
         ]
+
+    def begin_session(self) -> None:
+        if self.et_mode():
+            self._et_trace.clear()
+            self._plot_et_trace()
+            self.status_label.clear()
+        elif self._run is not None:
+            self.status_label.setText("Previous dyno run")
+
+    def stop_capture(self) -> None:
+        self._record.setChecked(False)
 
     def attach_capture(self, capture: DynoCapture) -> None: self._capture = capture
 
@@ -270,29 +300,33 @@ class DynoTab(QtWidgets.QWidget):
 
     def save_run(self, path: str | Path) -> None:
         if self._run is not None:
-            # units travel with the run itself (stamped by finish()/load_run -- Task 1)
-            self._run.save(Path(path), units=self._run.units,
+            self._run.save(Path(path), units=self.units_combo.currentText(),
                            smoothing_order=self.smoothing_order())
 
     def overlay_reference(self, path: str | Path) -> None:
         ref = load_run(Path(path))
-        for c in self._ref_curves:             # a 2nd overlay REPLACES the reference (H8)
+        ref.with_units(self.units_combo.currentText())  # validate before replacing existing data
+        self.units_combo.setCurrentText(ref.units)
+        self._reference_run = ref
+        self._plot_reference()
+
+    def _plot_reference(self) -> None:
+        if self._reference_run is None:
+            return
+        ref = self._reference_run.with_units(self.units_combo.currentText())
+        for c in self._ref_curves:
             self._plot.removeItem(c)
-        # Restore the units mode recorded in the file.
-        self.units_combo.setCurrentText(ref.units if ref.units in ("Imperial", "Metric")
-                                        else "Imperial")
         self._ref_curves = [
-            self._plot.plot(ref.rpm, ref.power_hp,
-                            pen=_pen(0, width=1, dashed=True)),
-            self._plot.plot(ref.rpm, ref.torque_lbft,
-                            pen=_pen(1, width=1, dashed=True)),
+            self._plot.plot(ref.rpm, ref.power_hp, pen=_pen(0, width=1, dashed=True)),
+            self._plot.plot(ref.rpm, ref.torque_lbft, pen=_pen(1, width=1, dashed=True)),
         ]
 
     def _plot_et_trace(self) -> None:
+        factor, offset = self._speed_transform
         for c in self._live_curves:
             self._plot.removeItem(c)
         self._live_curves = [self._plot.plot([t for t, _ in self._et_trace],
-                                             [v for _, v in self._et_trace],
+                                             [v * factor + offset for _, v in self._et_trace],
                                              pen=_pen(2, width=2))]
 
     def load_from_file(self, path: str | Path) -> None:
@@ -311,11 +345,13 @@ class DynoTab(QtWidgets.QWidget):
             self.status_label.setText(str(exc))
             return
         cap = DynoCapture(p, g, DynoEnv(), tps_min=self.tps_min_field.value())
-        wot_rpm = [s.values[ENGINE_SPEED] for s in samples
-                   if ENGINE_SPEED in s.values
-                   and s.values.get(THROTTLE_ANGLE, 0.0) > self.tps_min_field.value()]
+        wot_rpm = []
         for s in samples:
             cap.accept(s)
+            if cap.is_stopped:
+                break
+            if ENGINE_SPEED in s.values and s.values.get(THROTTLE_ANGLE, 0.0) > cap.tps_min:
+                wot_rpm.append(s.values[ENGINE_SPEED])
         if wot_rpm:
             self.rpm_min_field.setValue(min(wot_rpm))   # RPM range auto-set (fact base §4.6)
             self.rpm_max_field.setValue(max(wot_rpm))
@@ -323,12 +359,14 @@ class DynoTab(QtWidgets.QWidget):
         self.recalculate()                              # auto-Recalculate (fact base §4.6)
 
     def _save_clicked(self) -> None:
+        if self._run is None:
+            return
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save dyno run", "",
                                                         "Dyno runs (*.dyno);;All files (*)")
         if path:
             try:
                 self.save_run(path)
-            except OSError as exc:
+            except (ECUEditorError, OSError) as exc:
                 self.status_label.setText(str(exc))
 
     def _open_ref_clicked(self) -> None:
@@ -351,10 +389,10 @@ class DynoTab(QtWidgets.QWidget):
 def _format_et(res: ETResult) -> str:
     parts: list[str] = []
     if res.zero_to_sixty_s is not None:
-        parts.append(f"0-60: {res.zero_to_sixty_s:.2f} s")
+        parts.append(f"0-60 mph: {res.zero_to_sixty_s:.2f} s")
     for ft in sorted(res.splits):
         t, vs = res.splits[ft]
-        parts.append(f"{ft} ft: {t:.2f} s @ {vs:.1f}")
+        parts.append(f"{ft} ft: {t:.2f} s @ {vs:.1f} mph")
     if res.quarter_mile_s is not None:
         parts.append(f"1/4 mile: {res.quarter_mile_s:.2f} s")
     return " | ".join(parts) if parts else "no ET data captured"

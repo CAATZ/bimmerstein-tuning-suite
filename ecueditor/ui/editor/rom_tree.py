@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import cast
 from PySide6.QtWidgets import (QHeaderView, QWidget, QVBoxLayout, QLineEdit, QTreeWidget,
                                QTreeWidgetItem)
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QBrush, QColor
 from ecueditor.ui.design.icons import icon
 from ecueditor.ui.design.theme_manager import current_theme
 from ecueditor.core.rom.image import RomImage
@@ -47,7 +47,9 @@ class RomTreePanel(QWidget):
         self.tree = QTreeWidget(); self.tree.setHeaderHidden(True)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tree.header().setStretchLastSection(True)
+        self.tree.currentItemChanged.connect(self._select_item)
         self.tree.itemClicked.connect(self._on_item_clicked)
+        self.tree.installEventFilter(self)
         lay.addWidget(self.filter_box); lay.addWidget(self.tree)
         self.setAcceptDrops(True)
 
@@ -105,10 +107,13 @@ class RomTreePanel(QWidget):
     def refresh_rom_status(self, rom: RomImage) -> None:
         """Re-read checksum_report() so the danger ✗ badge reflects the ROM's current bytes."""
         report = rom.checksum_report() if hasattr(rom, "checksum_report") else None
-        if report is not None and not report.ok:
+        if report is not None and any(r.status == "mismatch" for r in report.regions):
             self._failed.add(id(rom))
         else:
             self._failed.discard(id(rom))
+        root = self._refresh_rom_label(rom)
+        if root is not None:
+            self._style_rom_status(root, rom)
 
     def set_user_level_filter(self, level: int) -> None:
         self._user_level = int(level); self._rebuild()
@@ -132,13 +137,20 @@ class RomTreePanel(QWidget):
                 item.setText(0, name)
         self._refresh_rom_label(rom)
 
-    def _refresh_rom_label(self, rom: RomImage) -> None:
+    def _refresh_rom_label(self, rom: RomImage) -> QTreeWidgetItem | None:
         for i in range(self.tree.topLevelItemCount()):
             root = self.tree.topLevelItem(i)
             if root is None:
                 continue
             if root.data(0, _ROM_ROLE) is rom:
                 root.setText(0, self._decorated_rom_label(rom))
+                return root
+        return None
+
+    def _style_rom_status(self, root: QTreeWidgetItem, rom: RomImage) -> None:
+        failed = id(rom) in self._failed
+        root.setForeground(0, QBrush(QColor(current_theme().danger)) if failed else QBrush())
+        root.setIcon(0, icon("warning" if failed else "rom"))
 
     def _decorated_rom_label(self, rom: RomImage) -> str:
         label = self._rom_label(rom)
@@ -149,6 +161,8 @@ class RomTreePanel(QWidget):
         return label
 
     def _capture_expanded_state(self) -> None:
+        if self._filter:
+            return
         for i in range(self.tree.topLevelItemCount()):
             root = self.tree.topLevelItem(i)
             if root is None:
@@ -173,24 +187,20 @@ class RomTreePanel(QWidget):
                         (id(rom), rom.sections[0].key, child.text(0))
                     ] = child.isExpanded()
 
-    def _rebuild(self) -> None:
-        # Capture category expansion before the tree is torn down (D-something: filtering /
-        # status refreshes must not collapse categories the user opened).
-        self._capture_expanded_state()
+    def _rebuild(self, *, capture: bool = True) -> None:
+        if capture:
+            self._capture_expanded_state()
         self.tree.clear()
         self._leaf_items = {}
         self._section_leaf_items = {}
         pat = re.compile(self._filter, re.IGNORECASE) if self._filter else None
+        table_icons = {}
         for rom in self._roms:
             root = QTreeWidgetItem([self._decorated_rom_label(rom)])
             root.setData(0, _ROM_ROLE, rom)
-            if id(rom) in self._failed:
-                root.setForeground(0, QColor(current_theme().danger))
-                root.setIcon(0, icon("warning"))
-            else:
-                root.setIcon(0, icon("rom"))
+            self._style_rom_status(root, rom)
             self.tree.addTopLevelItem(root)
-            root.setExpanded(self._expanded.get((id(rom),), True))
+            root.setExpanded(bool(pat) or self._expanded.get((id(rom),), True))
             multi_section = len(rom.sections) > 1
             for section in rom.sections:
                 section_parent = root
@@ -200,7 +210,7 @@ class RomTreePanel(QWidget):
                     section_parent.setData(0, _SECTION_ROLE, section.key)
                     root.addChild(section_parent)
                     section_parent.setExpanded(
-                        self._expanded.get((id(rom), section.key), True)
+                        bool(pat) or self._expanded.get((id(rom), section.key), True)
                     )
 
                 cats: dict[str, QTreeWidgetItem] = {}
@@ -213,9 +223,10 @@ class RomTreePanel(QWidget):
                     node = cats.get(category_name)
                     if node is None:
                         node = QTreeWidgetItem([category_name])
+                        node.setData(0, _ROM_ROLE, rom)
                         section_parent.addChild(node)
                         node.setExpanded(
-                            self._expanded.get(
+                            bool(pat) or self._expanded.get(
                                 (id(rom), section.key, category_name), False
                             )
                         )
@@ -226,7 +237,10 @@ class RomTreePanel(QWidget):
                     leaf.setData(0, _ROM_ROLE, rom)
                     leaf.setData(0, _NAME_ROLE, name)
                     leaf.setData(0, _SECTION_ROLE, section.key)
-                    leaf.setIcon(0, icon(icon_name_for_table(tdef)))
+                    icon_name = icon_name_for_table(tdef)
+                    if icon_name not in table_icons:
+                        table_icons[icon_name] = icon(icon_name)
+                    leaf.setIcon(0, table_icons[icon_name])
                     leaf.setToolTip(0, tdef.description or "")
                     node.addChild(leaf)
                     self._section_leaf_items[key] = leaf
@@ -235,14 +249,28 @@ class RomTreePanel(QWidget):
                     root.removeChild(section_parent)
 
     def apply_filter(self, text: str) -> None:
+        self._capture_expanded_state()
         try:
             re.compile(text)
             self._filter = text
         except re.error:
             self._filter = re.escape(text)          # invalid regex -> literal match, never crash
-        self._rebuild()
+        self._rebuild(capture=False)
 
     # --- activation ----------------------------------------------------------
+    def _select_item(self, item, previous=None):
+        if item is not None and (rom := item.data(0, _ROM_ROLE)) is not None:
+            self.rom_selected.emit(rom)
+
+    def eventFilter(self, obj, event):
+        if obj is self.tree and event.type() == QEvent.Type.KeyPress and event.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            item = self.tree.currentItem()
+            if item is not None and item.data(0, _NAME_ROLE):
+                self._on_item_clicked(item, 0)
+                return True
+        return super().eventFilter(obj, event)
+
     def _on_item_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         name = item.data(0, _NAME_ROLE)
         rom = item.data(0, _ROM_ROLE)
@@ -269,9 +297,10 @@ class RomTreePanel(QWidget):
                 child = root.child(c)
                 if child is not None:
                     if child.data(0, _SECTION_ROLE):
-                        out.extend(
-                            child.child(j).text(0) for j in range(child.childCount())
-                        )
+                        for j in range(child.childCount()):
+                            category = child.child(j)
+                            if category is not None:
+                                out.append(category.text(0))
                     else:
                         out.append(child.text(0))
         return out

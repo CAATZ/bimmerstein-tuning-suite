@@ -45,12 +45,14 @@ def _resolve_pullup_resistance(request: ScalingRequest) -> float:
 
 
 def _extended_curve(record: MafRecord) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    source_x = np.asarray(CANONICAL_VOLTAGES_V, dtype=float)
+    grid = record.voltage_values_v or CANONICAL_VOLTAGES_V
+    source_x = np.asarray(grid, dtype=float)
+    extension = tuple(v for v in EXTENSION_VOLTAGES_V if v > grid[-1])
     source_y = np.asarray(record.flow_values_kg_per_hr, dtype=float)
     coefficients = np.polyfit(source_x, source_y, deg=4)
-    extension_y = np.polyval(coefficients, np.asarray(EXTENSION_VOLTAGES_V, dtype=float))
+    extension_y = np.polyval(coefficients, np.asarray(extension, dtype=float))
     return (
-        CANONICAL_VOLTAGES_V + EXTENSION_VOLTAGES_V,
+        grid + extension,
         record.flow_values_kg_per_hr + tuple(float(value) for value in extension_y),
     )
 
@@ -64,7 +66,7 @@ def _adjust_voltages(
     return tuple(round_half_up(voltage * ratio, 3) for voltage in source_voltages_v)
 
 
-def scale_maf(request: ScalingRequest) -> ScalingResult:
+def scale_maf(request: ScalingRequest, *, destination_voltages: tuple[float, ...] = CANONICAL_VOLTAGES_V) -> ScalingResult:
     if not isinstance(request, ScalingRequest):
         raise TypeError("scale_maf expects a ScalingRequest")
     record = _resolve_record(request.source)
@@ -80,13 +82,13 @@ def scale_maf(request: ScalingRequest) -> ScalingResult:
     diameter_factor = (target_diameter_mm / source_diameter_mm) ** 2
 
     extended_voltages, extended_flows = _extended_curve(record)
-    adjusted_voltages = _adjust_voltages(extended_voltages, pullup, series)
+    adjusted_voltages = _adjust_voltages(extended_voltages, pullup, series) if series else extended_voltages
     scaled_flows = tuple(flow * diameter_factor for flow in extended_flows)
-    interpolated = resample_curve(adjusted_voltages, scaled_flows, CANONICAL_VOLTAGES_V)
+    interpolated = resample_curve(adjusted_voltages, scaled_flows, destination_voltages)
     output_flows = tuple(flow * multiplier for flow in interpolated)
 
     return ScalingResult(
-        voltage_values_v=CANONICAL_VOLTAGES_V,
+        voltage_values_v=destination_voltages,
         flow_values_kg_per_hr=output_flows,
         source_id=record.id,
         source_display_name=record.display_name,

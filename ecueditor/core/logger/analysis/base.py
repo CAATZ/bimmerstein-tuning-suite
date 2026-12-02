@@ -27,8 +27,7 @@ class AnalysisTab(Protocol):
     def apply_to_rom(self, rom: "RomImage") -> list[str]: ...
 
 class AnalysisRegistry:
-    """Standalone id->class registry used by tests and the UI; the global ANALYSES registry is populated
-    separately via @register. Register a class (keyed by cls.id), list ids, and build an instance."""
+    """Build analysis tabs by ID independently of the application's global registry."""
     def __init__(self) -> None:
         self._by_id: dict[str, type[Any]] = {}
     def register(self, cls: type[Any]) -> type[Any]:

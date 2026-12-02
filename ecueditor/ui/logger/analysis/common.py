@@ -1,5 +1,14 @@
 from __future__ import annotations
-from PySide6 import QtWidgets
+from collections.abc import Callable
+from PySide6 import QtCore, QtWidgets
+
+
+def plot_refresh_timer(parent: QtWidgets.QWidget, refresh: Callable[[], None]) -> QtCore.QTimer:
+    timer = QtCore.QTimer(parent)
+    timer.setInterval(100)
+    timer.setSingleShot(True)
+    timer.timeout.connect(refresh)
+    return timer
 
 
 def confirm_reapply_dialog(parent: QtWidgets.QWidget, text: str) -> bool:

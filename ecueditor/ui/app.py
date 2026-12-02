@@ -42,11 +42,7 @@ def build_app(services: AppServices, argv: list[str] | None = None) -> QApplicat
     from ecueditor.ui.main_window import MainWindow
     window = MainWindow(services)
     app.setProperty("ecueditor_window", window)   # keep a strong reference alive
-    # Deferred show(): calling window.show() synchronously here dies with
-    # "Windows fatal exception: access violation" under pytest-qt (Windows,
-    # Python 3.14, PySide6 6.11, offscreen). The deferral applies at runtime
-    # too: the window appears on the first event-loop iteration of app.exec().
-    # Do not inline show() without re-running tests/ui on Windows.
+    # Showing before the event loop starts can crash Windows Qt with the offscreen backend.
     from PySide6.QtCore import QTimer
     def show_and_open() -> None:
         window.show()

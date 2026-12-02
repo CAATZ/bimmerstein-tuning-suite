@@ -6,9 +6,10 @@ import pyqtgraph as pg
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
-from ecueditor.core.loggerdef.channel import LoggerChannel
+from ecueditor.core.loggerdef.channel import LoggerChannel, conversion_transform
 from ecueditor.core.logger.engine import Sample
 from ecueditor.ui.design.theme_manager import current_theme
+from ecueditor.ui.logger.plot_export import register_plot_svg_exporter
 
 MAX_POINTS = 200   # fact base §3.1: JFreeChart series.setMaximumItemCount(200)
 
@@ -21,11 +22,13 @@ def _pen(i: int) -> str:
 class GraphTab(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        register_plot_svg_exporter()
         self._channels: list[LoggerChannel] = []
         self._x: dict[str, deque] = {}
         self._y: dict[str, deque] = {}
         self._curves: dict[str, pg.PlotDataItem] = {}
         self._plots: list[pg.PlotItem] = []
+        self._pen_indices: dict[str, int] = {}
         self.combined = False
         self._paused = False
         self._dirty: set[str] = set()
@@ -50,7 +53,21 @@ class GraphTab(QWidget):
         self._flush_timer.start()
 
     def set_channels(self, channels: Sequence[LoggerChannel]) -> None:
+        if channels and list(channels) == self._channels:
+            return
+        previous = {channel.id: channel for channel in self._channels}
+        for channel in channels:
+            old = previous.get(channel.id)
+            if old is not None:
+                factor, offset = conversion_transform(old.conversion, channel.conversion)
+                self._y[channel.id] = deque(
+                    (value * factor + offset for value in self._y[channel.id]), maxlen=MAX_POINTS,
+                )
         self._channels = list(channels)
+        if not channels:
+            self._t0 = None
+        for channel in channels:
+            self._pen_indices.setdefault(channel.id, len(self._pen_indices))
         wanted = {c.id for c in self._channels}
         self._dirty.intersection_update(wanted)
         for cid in set(self._x) - wanted:      # evict deques for deselected ids (C13)
@@ -62,6 +79,12 @@ class GraphTab(QWidget):
         self._rebuild_plots()
 
     def _rebuild_plots(self) -> None:
+        dialog = self._layout_host.scene().exportDialog
+        if dialog is not None:
+            picker = getattr(dialog.currentExporter, "fileDialog", None)
+            if picker is not None and picker.isVisible():
+                picker.reject()
+            dialog.close()
         self._layout_host.clear()
         self._curves.clear()
         self._plots.clear()
@@ -69,14 +92,14 @@ class GraphTab(QWidget):
             plot = self._layout_host.addPlot()
             plot.addLegend()
             self._plots.append(plot)
-            for i, c in enumerate(self._channels):
-                self._curves[c.id] = plot.plot([], [], pen=_pen(i), name=c.name)
+            for c in self._channels:
+                self._curves[c.id] = plot.plot([], [], pen=_pen(self._pen_indices[c.id]), name=c.name)
         else:
             # stacked strip charts: one row per channel, own y-axis, shared (relative) time x-axis
             for i, c in enumerate(self._channels):
                 plot = self._layout_host.addPlot(row=i, col=0, title=c.name)
                 self._plots.append(plot)
-                self._curves[c.id] = plot.plot([], [], pen=_pen(i))
+                self._curves[c.id] = plot.plot([], [], pen=_pen(self._pen_indices[c.id]))
             if self._plots:
                 bottom = self._plots[-1]
                 for plot in self._plots[:-1]:

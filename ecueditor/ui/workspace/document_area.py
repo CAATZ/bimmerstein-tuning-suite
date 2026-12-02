@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import QBrush, QCloseEvent, QColor, QIcon, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QApplication, QMdiArea, QMdiSubWindow, QStyle, QWidget
 
@@ -17,6 +17,8 @@ class _ConstrainedWindowSize:
     desired: QSize
     applied: QSize
     content_driven: bool
+    desired_position: QPoint
+    applied_position: QPoint
 
 
 class _DocumentSubWindow(QMdiSubWindow):
@@ -567,14 +569,15 @@ class DocumentArea(QMdiArea):
             return
         document = window.widget()
         desired = QSize(preferred)
+        position = self._preferred_position(window)
         self._set_bounded_geometry(
-            window, window.x(), window.y(), preferred.width(), preferred.height()
+            window, position.x(), position.y(), preferred.width(), preferred.height()
         )
         if document is not None:
             refined = self._refine_grid_window_size(window, document)
             if refined is not None:
                 desired = desired.expandedTo(refined)
-        self._remember_constrained_size(window, desired, content_driven=True)
+        self._remember_constrained_size(window, desired, content_driven=True, position=position)
         self._content_fit_signatures[id(window)] = self._content_fit_signature(window)
 
     def _content_fit_preferred_size(self, window: QMdiSubWindow) -> QSize | None:
@@ -595,24 +598,36 @@ class DocumentArea(QMdiArea):
             preferred = self._allow_for_constrained_grid_scrollbars(preferred, document)
         return preferred
 
+    def _preferred_position(self, window: QMdiSubWindow) -> QPoint:
+        current = window.pos()
+        previous = self._constrained_window_sizes.get(id(window))
+        if previous is not None and current == previous.applied_position:
+            return previous.desired_position
+        return current
+
     def _remember_constrained_size(
         self,
         window: QMdiSubWindow,
         desired: QSize,
         *,
         content_driven: bool,
+        position: QPoint | None = None,
     ) -> None:
         """Retain an intended size only while the current canvas cannot provide it."""
         key = id(window)
         requested = QSize(desired)
         applied = QSize(window.size())
-        if requested == applied:
+        applied_position = window.pos()
+        desired_position = applied_position if position is None else position
+        if requested == applied and desired_position == applied_position:
             self._constrained_window_sizes.pop(key, None)
             return
         self._constrained_window_sizes[key] = _ConstrainedWindowSize(
             requested,
             applied,
             content_driven,
+            desired_position,
+            applied_position,
         )
 
     def _content_fit_signature(self, window: QMdiSubWindow) -> tuple:
@@ -727,18 +742,23 @@ class DocumentArea(QMdiArea):
                     self._constrained_window_sizes.pop(key, None)
                     constrained = None
                 if constrained is not None and constrained.content_driven:
+                    document = window.widget()
+                    prior_hint = document.sizeHint() if document is not None else None
                     self._fit_studio_window_to_content(window)
+                    if document is not None and document.sizeHint() != prior_hint:
+                        self._schedule_content_fit(window, force=True, passes=1)
                     continue
                 desired = (
                     QSize(constrained.desired)
                     if constrained is not None
                     else QSize(geometry.size())
                 )
+                position = self._preferred_position(window)
                 self._set_bounded_geometry(
-                    window, geometry.x(), geometry.y(), desired.width(), desired.height()
+                    window, position.x(), position.y(), desired.width(), desired.height()
                 )
                 self._remember_constrained_size(
-                    window, desired, content_driven=False
+                    window, desired, content_driven=False, position=position
                 )
         finally:
             self._applying_layout = False

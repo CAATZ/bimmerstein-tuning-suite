@@ -1,29 +1,32 @@
-# BimmerStein Tuning Suite 0.1.0 Beta 17
+# BimmerStein Tuning Suite 0.1.0 Beta 18
 
-2026-09-19
+December 1, 2026
 
-This update makes working with several tables more comfortable, especially in smaller windows.
+Beta 18 adds XDF calibration definitions and built-in MS42/MS43 checksum correction. It also corrects the program checksum calculation for MS41 full reads and improves editing, MAF scaling and logging.
 
-## What's new
+## Definitions and checksums
 
-- Enter **Compare** mode before opening any tables, then choose what to compare as you work.
-- **Restore** puts moved or resized tables back into the Compare layout without leaving Compare mode. In Studio, it resets the active window to its fitted size and default position.
-- Scalar values keep their decimals visible in narrow windows. Table descriptions use less empty space and can be scrolled when needed.
-- The Compare button and its dropdown have a cleaner appearance.
-- Windows 7 packages now sit alongside the standard and compiled Windows packages. Shortcuts and installation folders use the simple **BimmerStein Tuning Suite** name.
+- Add XML-format `.xdf` files in **File > Definition Manager**. Recognized MS42/MS43 XDFs match the BIN by software ID, family and size. You can select a generic XDF by filename. Definition Manager identifies unsupported entries, such as code patches, while keeping supported scalars, curves, maps and flags available.
+- Edit hexadecimal fields in their original base. Tables can use fixed labels, breakpoints stored in the BIN or axes linked to another table.
+- **Save** and **Save As** correct boot, program and calibration checksums for supported 512 KiB MS42 and MS43 full BINs, including MS43 monitor sums. MS42 also supports 32 KiB calibration BINs. For a 64 KiB MS43 calibration BIN, choose **File > Select Checksum Reference…** and supply the full BIN with the exact program for that calibration. Save prompts for the reference when needed.
+- MS41 full-image program checksums use the region boundaries in the BIN header. Saving preserves the existing verification-switch setting.
 
-## Downloads
+## Editor and map tools
 
-Choose a **Setup.exe** to install the app, or extract a **ZIP** to run it without installation.
+- Save follows the ROM selected with the keyboard and commits a valid scalar entry. Escape cancels the entry. Replacing an existing file with **Save As** asks for confirmation once.
+- Table titles, units and commands remain accessible with larger fonts and smaller windows. Windows recover their prior size and position when space returns. The Inspector follows edits and uses the current theme's colors.
+- Map Studio respects fixed XDF breakpoints, copies vertical curves as one-dimensional tables and closes an applied preview without asking to discard it. Sparse pastes retain their cell positions.
+- MAF Scaling uses defined voltage breakpoints and recognizes a voltage curve that covers the same cells as a folded MAF table. Identified MS43 images select the appropriate electrical preset. Edits apply to the selected ROM section.
 
-- **Windows-x64**: standard Windows build.
-- **Windows-x64-Nuitka**: compiled Windows build of the same app.
-- **Win7-x64-Nuitka**: build for Windows 7 SP1, 64-bit. Requires the Universal C Runtime and KB2533623, or updates that replace them. This edition has been checked on Windows 11; testing on Windows 7 is still needed.
+## Logger and analysis
 
-Install one edition at a time. All editions use the same app name and installation location.
+- Connection runs in the background. Reconnecting restores supported channels. Recording keeps CSV channels and units consistent, and an armed recording switch is polled even when hidden from the live views.
+- Dashboard gauge styles persist. MAF and injector analysis plots update as samples arrive, and an unusable fit clears the previous result. Graph export supports SVG copy and save, and exports follow the selected plot or scene.
 
-## Before you start
+## Windows packages
 
-Keep an untouched backup of your BIN files and check your edits before using them. Bring your own compatible XML definitions. The app edits files and reads live ECU data; it **does not flash** the ECU.
+- **Windows-x64** is the standard Windows build. **Windows-x64-Nuitka** is the compiled edition.
+- **Win7-x64-Nuitka** targets Windows 7 SP1 x64 and requires the Universal C Runtime and KB2533623 or their replacements. Compatibility on Windows 7 itself still needs verification.
+- Choose one edition. Run its **Setup.exe** to install, or extract its entire portable ZIP before launching. All editions use the same application name and installation folder. Windows may show an unknown-publisher warning for the unsigned installers.
 
-This is a beta release. The installers are unsigned, so Windows may show an unknown-publisher warning. The user manual, licenses, and corresponding source are included with the release.
+Keep an untouched backup of each BIN, use a definition for its exact software and size, and independently verify saved edits. The suite edits files and reads live ECU data. It **does not flash** the ECU.

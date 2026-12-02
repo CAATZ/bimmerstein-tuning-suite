@@ -12,6 +12,25 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 _log = logging.getLogger(__name__)
 
 
+class ConnectionAttempt(QThread):
+    """Identify the ECU off the GUI thread, then transfer controller ownership."""
+
+    def __init__(self, factory, port: str, parent: QObject):
+        super().__init__(parent)
+        self.factory = factory
+        self.port = port
+        self.controller: LoggerController | None = None
+        self.error = ""
+
+    def run(self) -> None:
+        try:
+            self.controller = self.factory(self.port)
+            if self.controller is not None:
+                self.controller.moveToThread(self.thread())
+        except (Exception, SystemExit) as exc:
+            self.error = str(exc) or type(exc).__name__
+
+
 class _EngineWorker(QObject):
     """Run the blocking engine loop on a dedicated QThread."""
 

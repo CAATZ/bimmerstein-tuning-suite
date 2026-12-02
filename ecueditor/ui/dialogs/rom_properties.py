@@ -1,5 +1,5 @@
 from __future__ import annotations
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QFormLayout, QLabel, QDialogButtonBox
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QFormLayout, QLabel, QDialogButtonBox, QLineEdit
 
 
 class RomPropertiesDialog(QDialog):
@@ -8,6 +8,15 @@ class RomPropertiesDialog(QDialog):
         self.setWindowTitle("ROM Properties")
         rid = rom.definition.romid
         report = rom.checksum_report()
+        checksum = getattr(rom.checksum_manager, "name", "none")
+        if report is not None:
+            statuses = {r.status for r in report.regions}
+            if "mismatch" in statuses:
+                checksum += " — FAILED"
+            elif "unavailable" in statuses:
+                checksum += " — Incomplete"
+            else:
+                checksum += " — OK"
         definitions = ", ".join(
             f"{section.definition.romid.xmlid} ({section.label})"
             for section in rom.sections
@@ -28,8 +37,7 @@ class RomPropertiesDialog(QDialog):
             ("File size", f"{len(rom.data)} bytes"),
             ("Memory model", memory_models),
             ("Endian", endians),
-            ("Checksum", getattr(rom.checksum_manager, "name", "none")
-                         + ("" if report is None else (" — OK" if report.ok else " — FAILED"))),
+            ("Checksum", checksum),
             ("Tables", str(table_count)),
             ("Unsaved changes", "yes" if rom.is_dirty() else "no"),
         ]
@@ -37,6 +45,13 @@ class RomPropertiesDialog(QDialog):
         form = QFormLayout(); lay.addLayout(form)
         self._rows = rows
         for label, value in rows:
+            if label == "File":
+                path_edit = QLineEdit(value)
+                path_edit.setReadOnly(True)
+                path_edit.setToolTip(value)
+                path_edit.setCursorPosition(len(value))
+                form.addRow(label, path_edit)
+                continue
             v = QLabel(value); v.setTextInteractionFlags(
                 v.textInteractionFlags() | v.textInteractionFlags().TextSelectableByMouse)
             form.addRow(label, v)

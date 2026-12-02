@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from ecueditor.core.dyno import units
 from ecueditor.core.errors import ECUEditorError
+from ecueditor.core.files import atomic_write_bytes
 from ecueditor.core.logger.engine import Sample
 from ecueditor.core.dyno.profile import CarProfile
 from ecueditor.core.dyno import physics
@@ -41,8 +42,27 @@ class DynoRun:
     torque_lbft: list[float]
     max_power: tuple[float, float]      # (hp, rpm) or (kW, rpm) if Metric
     max_torque: tuple[float, float]     # (lbf-ft, rpm) or (N-m, rpm) if Metric
-    units: str = "Imperial"             # (Phase 6b) which unit family the fields hold;
-                                        # stamped by finish(), read back by load_run()
+    units: str = "Imperial"
+
+    def with_units(self, units: str) -> DynoRun:
+        """Convert a run without changing its captured or loaded values."""
+        if self.units not in ("Imperial", "Metric") or units not in ("Imperial", "Metric"):
+            raise ECUEditorError(f"unsupported dyno units: {self.units!r} -> {units!r}")
+        if self.units == units:
+            return self
+        power_factor = 745.7 / 1000.0
+        torque_factor = (physics.torque_from_power_metric(power_factor, 1.0)
+                         / physics.torque_from_power(1.0, 1.0))
+        if units == "Imperial":
+            power_factor, torque_factor = 1.0 / power_factor, 1.0 / torque_factor
+        return DynoRun(
+            rpm=list(self.rpm),
+            power_hp=[v * power_factor for v in self.power_hp],
+            torque_lbft=[v * torque_factor for v in self.torque_lbft],
+            max_power=(self.max_power[0] * power_factor, self.max_power[1]),
+            max_torque=(self.max_torque[0] * torque_factor, self.max_torque[1]),
+            units=units,
+        )
 
     def save(self, path: str | Path, *, units: str, smoothing_order: int,
              extra_stats: tuple[float, ...] = ()) -> None:
@@ -53,16 +73,17 @@ class DynoRun:
         `extra_stats` is the reserved fToE/sToE/tToS/AUC slot (deferred this phase, so empty).
         """
         p = Path(path)
-        power, power_rpm = self.max_power
-        torque, torque_rpm = self.max_torque
+        run = self.with_units(units)
+        power, power_rpm = run.max_power
+        torque, torque_rpm = run.max_torque
         header: list[str] = [
             units, str(smoothing_order),
             f"{power}", f"{power_rpm}", f"{torque}", f"{torque_rpm}",
             *[f"{s}" for s in extra_stats],
         ]
         lines: list[str] = ["\t".join(header)]
-        lines += [f"{r},{pw},{tq}" for r, pw, tq in zip(self.rpm, self.power_hp, self.torque_lbft)]
-        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        lines += [f"{r},{pw},{tq}" for r, pw, tq in zip(run.rpm, run.power_hp, run.torque_lbft)]
+        atomic_write_bytes(p, ("\n".join(lines) + "\n").encode("utf-8"))
 
 class DynoCapture:
     """WOT-pull state machine. Manual mode: reads engine speed (P8) + throttle (P13, %)."""
@@ -101,7 +122,8 @@ class DynoCapture:
                metric: bool = False) -> DynoRun:
         if len(self._t) < smoothing_order + 1:
             raise ECUEditorError("not enough WOT samples to fit a dyno curve")
-        poly = physics.smooth_speed(self._t, self._mph, smoothing_order)
+        elapsed = [timestamp - self._t[0] for timestamp in self._t]
+        poly = physics.smooth_speed(elapsed, self._mph, smoothing_order)
         dpoly = poly.deriv()
         mass_kg = self.env.mass_kg(self.profile.car_mass_lb)
         air_den = physics.air_density(self.env.air_temp_c, self.env.pressure_pa(), self.env.humidity_pct)
@@ -109,8 +131,8 @@ class DynoCapture:
         rpm_out: list[float] = []
         power_out: list[float] = []       # hp (Imperial) or kW (Metric)
         torque_out: list[float] = []      # lbf-ft (Imperial) or N-m (Metric)
-        t = self._t[0]
-        end = self._t[-1]
+        t = 0.0
+        end = elapsed[-1]
         while t <= end:                                  # evaluate every 10 ms (fact base §4.3)
             mph = float(poly(t))
             rpm = mph * self.rpm2mph
@@ -144,7 +166,7 @@ def load_run(path: str | Path) -> DynoRun:
     head = text[0].split("\t")
     if len(head) < 6:
         raise ECUEditorError(f"malformed dyno run header in {path}: {text[0]!r}")
-    units = head[0].strip() or "Imperial"    # (Phase 6b) head[0] was parsed but dropped -- H6
+    units = head[0].strip() or "Imperial"
     max_power = (float(head[2]), float(head[3]))
     max_torque = (float(head[4]), float(head[5]))
     rpm: list[float] = []

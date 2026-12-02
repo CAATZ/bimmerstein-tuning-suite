@@ -23,9 +23,10 @@ class GenericAnalysisTab(QtWidgets.QWidget):
     """Minimal host for any AnalysisTab-protocol engine (extension point #5): scatter + fit from
     result(), a Record gate, and Apply-to-ROM behind the SAME apply-once guard as the rich tabs."""
 
-    def __init__(self, engine, parent=None) -> None:
+    def __init__(self, engine, parent=None, *, create_engine=None) -> None:
         super().__init__(parent)
         self.engine = engine
+        self._create_engine = create_engine
         self.title = getattr(engine, "title", engine.id)
         self._recording = False
         self._rom = None
@@ -49,6 +50,14 @@ class GenericAnalysisTab(QtWidgets.QWidget):
         controls.addStretch(1)
         root = QtWidgets.QHBoxLayout(self)
         root.addLayout(controls); root.addWidget(self.plot, stretch=1)
+
+    def reset(self) -> None:
+        self.record_btn.setChecked(False)
+        if self._create_engine is not None:
+            self.engine = self._create_engine()
+        self._applied = False
+        self.scatter.setData([], [])
+        self.fit_curve.setData([], [])
 
     def _set_recording(self, on: bool) -> None:
         self._recording = on
@@ -119,12 +128,13 @@ def build_analysis_tabs(channel_map: ChannelMap, definition, parent=None) -> lis
             tab: AnalysisTabWidget = rich_tab
         else:
             factory = ANALYSES.get(key)
-            try:
+            def create_engine(factory=factory):
                 try:
-                    engine = factory(channel_map=channel_map)
+                    return factory(channel_map=channel_map)
                 except TypeError:
-                    engine = factory()
-                tab = GenericAnalysisTab(engine, parent=parent)
+                    return factory()
+            try:
+                tab = GenericAnalysisTab(create_engine(), parent=parent, create_engine=create_engine)
             except (Exception, SystemExit) as exc:  # optional extension degrades gracefully
                 _log.warning("analysis engine %r failed to build: %s", key, exc, exc_info=exc)
                 continue

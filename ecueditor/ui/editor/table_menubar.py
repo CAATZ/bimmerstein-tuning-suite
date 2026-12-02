@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
-from PySide6.QtCore import QEvent, QSize, Qt, Signal, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, Signal, QTimer, QSignalBlocker
+from ecueditor.core.errors import ScalingError
 from ecueditor.ui.editor import edit_ops, clipboard
 from ecueditor.ui.editor.table_grid import TableGridWidget
 from ecueditor.ui.design.icons import icon
@@ -95,6 +96,9 @@ class TableMenuBar(QWidget):
         self.action_import_table.triggered.connect(self.importTableRequested)
         grid.model().historyChanged.connect(self._sync_history_actions)
         self._sync_history_actions(grid.model().can_undo(), grid.model().can_redo())
+        for action in (self.action_undo_all, self.action_revert,
+                       self.action_paste, self.action_interpolate):
+            action.setEnabled(not table.definition.locked)
 
         self.action_show_changes = QAction("Show Changes", self, checkable=True)
         self.action_compare_to = QAction("Compare To Table…", self)
@@ -123,6 +127,7 @@ class TableMenuBar(QWidget):
         lay.setContentsMargins(10, 6, 10, 6)
         lay.setSpacing(4)
         self._verb_buttons: list[QToolButton] = []
+        self._separators: list[QWidget] = []
 
         def chip(action: QAction, *, text_only: bool = False) -> QToolButton:
             btn = QToolButton(self)
@@ -139,6 +144,7 @@ class TableMenuBar(QWidget):
             s.setObjectName("tfSep")
             s.setFixedSize(1, 16)
             lay.addWidget(s, 0, Qt.AlignmentFlag.AlignVCenter)
+            self._separators.append(s)
 
         chip(self.action_undo_sel)
         chip(self.action_redo)
@@ -154,6 +160,15 @@ class TableMenuBar(QWidget):
         chip(self.action_maf_scaling)
         chip(self.action_import_table)
         sep()
+
+        self._edit_btn = QToolButton(self)
+        self._edit_btn.setText("Edit ▾")
+        self._edit_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        edit_menu = QMenu(self._edit_btn)
+        for button in self._verb_buttons:
+            edit_menu.addAction(button.defaultAction())
+        self._edit_btn.setMenu(edit_menu)
+        lay.addWidget(self._edit_btn)
 
         self._compare_btn = QToolButton(self)
         self._compare_btn.setText("Compare ▾")
@@ -195,7 +210,8 @@ class TableMenuBar(QWidget):
         return QSize(getattr(self, "_stable_size_hint", super().sizeHint()))
 
     def minimumSizeHint(self) -> QSize:
-        return self.sizeHint()
+        return QSize(self._edit_btn.sizeHint().width() + self._compare_btn.sizeHint().width() + 24,
+                     self.sizeHint().height())
 
     def expanded_width_threshold(self) -> int:
         return self._expanded_width_threshold
@@ -215,13 +231,17 @@ class TableMenuBar(QWidget):
 
     def _apply_compact_layout(self, width: int) -> None:
         compact = width < self._expanded_width_threshold
-        self._set_compact_presentation(compact)
+        self._set_compact_presentation(compact, overflow=width < self._stable_size_hint.width())
 
-    def _set_compact_presentation(self, compact: bool) -> None:
+    def _set_compact_presentation(self, compact: bool, *, overflow: bool = False) -> None:
         style = (Qt.ToolButtonStyle.ToolButtonIconOnly if compact
                  else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         for button in self._verb_buttons:
             button.setToolButtonStyle(style)
+            button.setVisible(not overflow)
+        for separator in self._separators:
+            separator.setVisible(not overflow)
+        self._edit_btn.setVisible(overflow)
         self._step_label.setVisible(not compact)
 
     def _step_caption(self) -> str:
@@ -253,7 +273,11 @@ class TableMenuBar(QWidget):
             QMessageBox.information(self, "Interpolate Selection", str(exc))
 
     def _paste(self) -> None:
-        pasted = clipboard.paste(self._grid.model(), self._sel())
+        try:
+            pasted = clipboard.paste(self._grid.model(), self._sel())
+        except (ValueError, OverflowError, ScalingError) as exc:
+            QMessageBox.warning(self, "Paste failed", str(exc))
+            return
         self._grid.mark_last_paste(pasted)
 
     def _undo_last(self) -> None:
@@ -275,7 +299,7 @@ class TableMenuBar(QWidget):
         clipboard.set_revert_point(self._grid.model())
         self._grid.clear_last_paste()
 
-    # --- compare (fact base 1.3 JTableChooser; Phase 2 plan-gap wiring) -------
+    # --- compare -------------------------------------------------------------
     def _on_show_changes_toggled(self, checked: bool) -> None:
         if checked:
             self._grid.model().set_compare_original()
@@ -290,6 +314,8 @@ class TableMenuBar(QWidget):
         if dlg.exec():
             picked = dlg.picked_table()
             if picked is not None:               # OK-with-no-pick is a no-op (callers must null-check)
+                with QSignalBlocker(self.action_show_changes):
+                    self.action_show_changes.setChecked(False)
                 self._grid.model().set_compare_table(picked)
 
     def _on_compare_off(self) -> None:

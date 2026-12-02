@@ -7,37 +7,26 @@ import re
 import shutil
 import ssl
 import sys
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_DISTRIBUTIONS = (
-    "charset-normalizer",
-    "contourpy",
-    "cycler",
-    "fonttools",
-    "kiwisolver",
     "matplotlib",
     "numpy",
-    "packaging",
-    "pillow",
-    "pyparsing",
     "pyqtgraph",
     "pyserial",
     "PySide6",
-    "PySide6_Addons",
-    "PySide6_Essentials",
-    "python-dateutil",
     "scipy",
-    "shiboken6",
-    "six",
-    "PyInstaller",
 )
 NUITKA_BUILD_DISTRIBUTIONS = (
     "Nuitka",
     "ordered-set",
     "zstandard",
 )
-_PYSIDE_DISTRIBUTIONS = {"pyside6", "pyside6_addons", "pyside6_essentials", "shiboken6"}
+_PYSIDE_DISTRIBUTIONS = {"pyside6", "pyside6-addons", "pyside6-essentials", "shiboken6",
+                         "pyside6-pdf", "pyside6-webengine"}
 _LICENSE_NAMES = ("license", "copying", "notice", "authors", "copyright")
 
 _PYSERIAL_BSD = """pySerial
@@ -87,6 +76,38 @@ def _safe_name(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-")
 
 
+def build_distributions(backends: tuple[str, ...]) -> list[metadata.Distribution]:
+    """Resolve active requirements in the interpreter that will freeze the application."""
+    roots = list(RUNTIME_DISTRIBUTIONS)
+    try:
+        metadata.version("ftd2xx")
+    except metadata.PackageNotFoundError:
+        pass
+    else:
+        roots.append("ftd2xx")
+    if "pyinstaller" in backends:
+        roots.append("PyInstaller")
+    if "nuitka" in backends:
+        roots.extend(NUITKA_BUILD_DISTRIBUTIONS)
+    pending = [Requirement(name) for name in roots]
+    found: dict[str, metadata.Distribution] = {}
+    visited: set[tuple[str, frozenset[str]]] = set()
+    while pending:
+        requirement = pending.pop()
+        name = canonicalize_name(requirement.name)
+        key = (name, frozenset(requirement.extras))
+        if key in visited:
+            continue
+        visited.add(key)
+        dist = metadata.distribution(name)
+        found[name] = dist
+        for dep in map(Requirement, dist.requires or ()):
+            if dep.marker is None or any(dep.marker.evaluate({"extra": extra})
+                                         for extra in ("", *requirement.extras)):
+                pending.append(dep)
+    return [found[name] for name in sorted(found)]
+
+
 def _declared_license(dist: metadata.Distribution) -> str:
     value = (
         dist.metadata.get("License-Expression")
@@ -107,13 +128,18 @@ def _license_files(dist: metadata.Distribution) -> list[tuple[Path, Path]]:
     for relative in dist.files or ():
         parts = tuple(part.lower() for part in Path(str(relative)).parts)
         name = parts[-1] if parts else ""
-        if not any(name.startswith(prefix) for prefix in _LICENSE_NAMES):
+        in_license_dir = any(p.endswith(".dist-info") and parts[i+1:i+2] == ("licenses",)
+                             for i, p in enumerate(parts))
+        if not in_license_dir and not name.startswith(_LICENSE_NAMES):
             continue
-        if "licenseref-qt-commercial" in name:
-            continue
-        source = Path(dist.locate_file(relative))
+        path = Path(str(relative))
+        source = Path(dist.locate_file(relative)).resolve()
+        if path.anchor or ".." in path.parts or not source.is_relative_to(
+            Path(dist.locate_file("")).resolve()
+        ):
+            raise ValueError(f"License file is outside the package directory: {relative}")
         if source.is_file():
-            found.append((source, Path(str(relative))))
+            found.append((source, path))
     return found
 
 
@@ -125,17 +151,19 @@ def _copy_distribution_licenses(
     package_dir.mkdir(parents=True, exist_ok=True)
     copied: list[str] = []
 
-    if package_name.lower() in _PYSIDE_DISTRIBUTIONS:
-        target = package_dir / "GPL-2.0-selected.txt"
+    if (canonicalize_name(package_name) in _PYSIDE_DISTRIBUTIONS
+            and re.search(r"\bGPL-2\.0-(only|or-later)\b", _declared_license(dist))):
+        target = package_dir / "GPL-2.0.txt"
         shutil.copy2(project_license, target)
         copied.append(target.relative_to(output).as_posix())
-    else:
-        for source, relative in _license_files(dist):
-            relative_target = Path(*(_safe_name(part) for part in relative.parts))
-            target = package_dir / relative_target
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-            copied.append(target.relative_to(output).as_posix())
+    for source, relative in _license_files(dist):
+        # The parent already identifies the wheel. Keep nested license names within Windows path limits.
+        if relative.parts[0].lower().endswith(".dist-info"):
+            relative = Path("wheel", *relative.parts[1:])
+        target = package_dir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        copied.append(target.relative_to(output).as_posix())
 
     if package_name.lower() == "pyserial" and not copied:
         target = package_dir / "BSD-3-Clause.txt"
@@ -148,7 +176,7 @@ def _copy_distribution_licenses(
         copied.append(target.relative_to(output).as_posix())
 
     if not copied:
-        license_text = _declared_license(dist)
+        license_text = dist.metadata.get("License") or ""
         if len(license_text) < 80:
             raise RuntimeError(f"No complete license text found for {package_name} {dist.version}")
         target = package_dir / "LICENSE-from-package-metadata.txt"
@@ -193,14 +221,10 @@ def collect_dependency_licenses(
         "",
     ))
 
-    distributions = list(RUNTIME_DISTRIBUTIONS)
-    if "nuitka" in backends:
-        distributions.extend(NUITKA_BUILD_DISTRIBUTIONS)
-    for distribution_name in dict.fromkeys(distributions):
-        dist = metadata.distribution(distribution_name)
+    for dist in build_distributions(backends):
         copied = _copy_distribution_licenses(dist, output, project_license)
         index.extend((
-            f"{dist.metadata.get('Name') or distribution_name} {dist.version}",
+            f"{dist.metadata['Name']} {dist.version}",
             f"  Declared license: {_declared_license(dist)}",
             *(f"  License file: {path}" for path in copied),
             "",

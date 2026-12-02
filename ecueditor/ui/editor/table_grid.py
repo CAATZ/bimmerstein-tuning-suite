@@ -32,6 +32,12 @@ from ecueditor.ui.design.theme_manager import current_theme
 from ecueditor.ui.editor.table_model import TableGridModel
 
 
+def _editor_value(display, exact):
+    if exact is None or isinstance(display, str) and display.removeprefix("-").startswith("0x"):
+        return display
+    return exact
+
+
 class EditableAxisHeader(QHeaderView):
     """A native table header with an in-place editor for storage-backed axis cells."""
 
@@ -63,22 +69,19 @@ class EditableAxisHeader(QHeaderView):
             return model.columnCount()
         return model.rowCount()
 
+    def _axis_editor_value(self, section: int):
+        model = self.model()
+        orientation = self.orientation()
+        return _editor_value(model.headerData(section, orientation, Qt.ItemDataRole.DisplayRole),
+                             model.headerData(section, orientation, Qt.ItemDataRole.EditRole))
+
     def _build_display_labels(self) -> dict[int, str]:
         """Return coarse display labels while keeping the model's exact values untouched."""
         model = self.model()
         count = self._section_count()
         if model is None or count < 1:
             return {}
-        exact = []
-        for section in range(count):
-            value = model.headerData(
-                section, self.orientation(), Qt.ItemDataRole.EditRole
-            )
-            if value is None:
-                value = model.headerData(
-                    section, self.orientation(), Qt.ItemDataRole.DisplayRole
-                )
-            exact.append(value)
+        exact = [self._axis_editor_value(section) for section in range(count)]
         numeric: list[float] = []
         for value in exact:
             try:
@@ -234,9 +237,7 @@ class EditableAxisHeader(QHeaderView):
         ):
             return False
         self._close_editor()
-        value = model.headerData(
-            section, self.orientation(), Qt.ItemDataRole.EditRole
-        )
+        value = self._axis_editor_value(section)
         editor = QLineEdit(self.viewport())
         editor.setFrame(False)
         editor.setAlignment(Qt.AlignmentFlag.AlignRight)
@@ -348,7 +349,8 @@ class HeatMapDelegate(QStyledItemDelegate):
         return editor
 
     def setEditorData(self, editor, index) -> None:
-        editor.setText(str(index.model().data(index, Qt.ItemDataRole.EditRole)))
+        value = _editor_value(index.data(Qt.ItemDataRole.DisplayRole), index.data(Qt.ItemDataRole.EditRole))
+        editor.setText(str(value))
         editor.selectAll()
 
     def setModelData(self, editor, model, index) -> None:
@@ -917,8 +919,7 @@ class TableGridWidget(QTableView):
                 vertical.refresh_labels()
             self.autofit_columns(self._min_col_w)
 
-    # --- live-overlay hook (INTERFACES.md §ui/ contracts table_grid.py) -------
-    #     Phase 2 provides this; Phase 4's LiveOverlayBridge calls set_live_value per Sample.
+    # --- live overlay --------------------------------------------------------
     @property
     def logparam(self):
         """Bound logger-channel id (mirrors TableDef.logparam); None if the table is unbound."""

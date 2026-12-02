@@ -1,6 +1,4 @@
 from __future__ import annotations
-import os
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, TypeVar
@@ -24,6 +22,9 @@ from ecueditor.core.errors import (
     NoMatchingRomError,
 )
 from ecueditor.core.checksum.base import ChecksumManager
+from ecueditor.core.checksum.builtins.ms41 import MS41Checksum
+from ecueditor.core.checksum.builtins.ms42_ms43 import MS42Checksum, MS43Checksum, detect_family
+from ecueditor.core.files import atomic_write_bytes
 
 if TYPE_CHECKING:
     from ecueditor.core.settings import EditorSettings
@@ -55,30 +56,11 @@ def _read_bytes(path) -> bytearray:
         raise ECUEditorError(f"ROM file not found: {path}") from exc
 
 
-def _atomic_write_bytes(target: Path, payload: bytes) -> None:
-    """Durably stage ``payload`` beside ``target``, then atomically replace it."""
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
-    )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    except BaseException:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-
-
 @dataclass(frozen=True)
 class _CellBinding:
     cell: DataCell
     owner: Table
+    storage_address: int
     file_offsets: tuple[int, ...]
     storage_type: str
     little_endian: bool
@@ -92,7 +74,9 @@ class RomImage:
         self.definition = definition
         self.memory_model = memory_model
         self.path = path
-        self.checksum_manager: ChecksumManager | None = None       # bound by _bind_checksum() below
+        self._family_at_open = detect_family(data)
+        self.checksum_manager: ChecksumManager | None = None
+        self.checksum_reference_path: Path | None = None
         self.sections = sections or (
             ResolvedDefinitionSection(
                 key=self._section_key(definition, len(data)),
@@ -112,6 +96,8 @@ class RomImage:
 
     @staticmethod
     def _section_key(definition: RomDefinition, image_size: int) -> str:
+        if not definition.romid.is_ms41:
+            return "rom"
         if definition.romid.filesize == 0x6000:
             return "partial"
         if definition.romid.filesize == image_size == 0x40000:
@@ -128,9 +114,9 @@ class RomImage:
 
     @classmethod
     def open(cls, path, library: DefinitionLibrary,
-             *, settings: "EditorSettings | None" = None) -> "RomImage":
+             *, settings: "EditorSettings | None" = None, selected_xmlid: str | None = None) -> "RomImage":
         data = _read_bytes(path)
-        sections = tuple(library.resolve_sections(bytes(data)))
+        sections = tuple(library.resolve_sections(bytes(data), selected_xmlid=selected_xmlid))
         if not sections:
             raise NoMatchingRomError(f"no definition matches {path}")
         primary = sections[0]
@@ -154,13 +140,10 @@ class RomImage:
         return rom
 
     def _bind_checksum(self, settings: "EditorSettings | None" = None) -> None:
-        from ecueditor.core.checksum.builtins.ms41 import MS41Checksum
         from ecueditor.core.plugins.registry import CHECKSUMS
         override = None
         if settings is not None:
             override = settings.checksum_override.get(self.definition.romid.xmlid) or None
-        # A settings override wins last; otherwise honor a declared checksum type. If neither
-        # exists, the native MS41 manager is bound below for both supported framings.
         ctype = override or self.definition.checksum_type
         if ctype:
             source = "settings override" if override else "definition"
@@ -181,30 +164,41 @@ class RomImage:
                 ) from exc
             self.checksum_manager = manager
             return
-        if not self._uses_native_ms41_checksum():
-            # Imported ECU families without an explicit checksum plugin remain editable and
-            # save byte-for-byte. Applying MS41 correction to arbitrary image sizes is unsafe.
-            self.checksum_manager = None
-            return
-        # All MS41 variants use boot + program + calibration correction for full reads;
-        # the manager handles calibration-only partials internally.
-        self.checksum_manager = MS41Checksum()
+        if self._uses_native_ms41_checksum():
+            self.checksum_manager = MS41Checksum()
+        else:
+            family = self._family_at_open
+            if family == "ms42":
+                self.checksum_manager = MS42Checksum()
+            elif family == "ms43":
+                self.checksum_manager = MS43Checksum()
+            else:
+                self.checksum_manager = None
 
     def _uses_native_ms41_checksum(self) -> bool:
-        size = len(self.data)
-        if size == 0x6000:
-            return self.definition.romid.filesize == 0x6000
-        if size == 0x40000:
-            return any(
-                section.definition.romid.filesize in {0x6000, 0x40000}
-                for section in self.sections
-            )
-        return False
+        return len(self.data) in {0x6000, 0x40000} and any(
+            section.definition.romid.is_ms41 and section.definition.romid.filesize in {0x6000, 0x40000}
+            for section in self.sections
+        )
+
+    @property
+    def needs_checksum_reference(self) -> bool:
+        manager = self.checksum_manager
+        return isinstance(manager, MS43Checksum) and manager.needs_reference(self.data)
+
+    def set_checksum_reference(self, path: str | Path) -> None:
+        manager = self.checksum_manager
+        if not isinstance(manager, MS43Checksum) or len(self.data) != manager.cal_size:
+            raise ChecksumError("A checksum reference applies only to a 64 KiB MS43 calibration.")
+        reference = Path(path).resolve()
+        with reference.open("rb") as source:
+            manager.set_reference(self.data, source.read(0x80000 + 1))
+        self.checksum_reference_path = reference
 
     def checksum_status(self) -> tuple[bool, list[str]]:
         manager = self.checksum_manager
         if manager is None:
-            return True, ["no checksum manager bound"]
+            return False, ["No checksum manager is available for this ROM."]
         return _run_checksum_operation(
             manager,
             "validate",
@@ -327,7 +321,7 @@ class RomImage:
                     memory_model, storage_address, storage_type
                 )
                 binding = _CellBinding(
-                    cell, owner, file_offsets, storage_type, little
+                    cell, owner, storage_address, file_offsets, storage_type, little
                 )
                 self._cell_bindings[id(cell)] = binding
                 for byte_offset in file_offsets:
@@ -356,6 +350,14 @@ class RomImage:
                 # Preserve each alias's own original/revert baseline after a shared-address edit.
                 binding.cell.sync_raw_from_storage(value)
 
+    def cell_storage_address(self, cell: DataCell) -> int:
+        """Definition address of a storage-backed cell in this ROM."""
+        return self._cell_bindings[id(cell)].storage_address
+
+    def cell_byte_layout(self, table: Table) -> tuple[tuple[int, ...], ...]:
+        """Mapped data bytes for each cell in displayed order, excluding axes."""
+        return tuple(self._cell_bindings[id(cell)].file_offsets for cell in table.cells)
+
     def storage_aliases(self, table: Table) -> frozenset[Table]:
         """Return top-level tables whose storage overlaps ``table`` or any of its axes."""
         # Accessing ``tables`` ensures the complete ROM-wide byte index exists.
@@ -374,32 +376,31 @@ class RomImage:
     def is_dirty(self) -> bool:
         return any(t.needs_write() for t in self._tables_by_key.values())
 
-    def _reload_validation_section(
-        self, image_size: int
-    ) -> ResolvedDefinitionSection:
-        """Choose a section whose native framing can identify this on-disk image.
-
-        A combined full-BIN view deliberately keeps the partial section first for preferred
-        table-name lookup.  That section's declared size is not necessarily the image size,
-        though, so reload identity checks must use the native full section when one exists.
-        The MS41 24 KB-in-256 KB framing remains a supported fallback through
-        ``model_for_match``.
-        """
-        sections = sorted(
-            self.sections,
-            key=lambda section: section.definition.romid.filesize != image_size,
-        )
-        for section in sections:
+    def _validate_reload(self, fresh: bytes) -> None:
+        checked = False
+        for section in self.sections:
+            rid = section.definition.romid
             try:
-                fresh_model = model_for_match(section.definition.romid, image_size)
+                fresh_model = model_for_match(rid, len(fresh))
             except DefinitionError:
+                # A derived linear section is identified by its native full-image partner.
                 continue
-            if fresh_model.name == section.memory_model.name:
-                return section
-        raise ECUEditorError(
-            "ROM on disk is incompatible with the loaded definition sections; "
-            "reopen it as a separate ROM"
-        )
+            if fresh_model.name != section.memory_model.name:
+                continue
+            checked = True
+            check_identity = not self._force_loaded or rid.requires_identity_on_force
+            if check_identity and not rid.matches(fresh, probe=probe_offset(rid, len(fresh))):
+                raise ECUEditorError(
+                    f"ROM on disk no longer matches the loaded definition {rid.xmlid!r}; "
+                    "reopen it as a separate ROM"
+                )
+        if not checked:
+            raise ECUEditorError(
+                "ROM on disk is incompatible with the loaded definition sections; "
+                "reopen it as a separate ROM"
+            )
+        if detect_family(fresh) != self._family_at_open:
+            raise ECUEditorError("ROM hardware family changed on disk; reopen it as a separate ROM")
 
     def reload_from_disk(self) -> None:
         """Replace the working image with a compatible copy reread from ``path``.
@@ -420,14 +421,7 @@ class RomImage:
                 f"{len(self.data)} to {len(fresh)} bytes; reopen it as a separate ROM"
             )
 
-        validation_section = self._reload_validation_section(len(fresh))
-        romid = validation_section.definition.romid
-        probe = probe_offset(romid, len(fresh))
-        if not self._force_loaded and not romid.matches(bytes(fresh), probe=probe):
-            raise ECUEditorError(
-                f"ROM on disk no longer matches the loaded definition {romid.xmlid!r}; "
-                "reopen it as a separate ROM"
-            )
+        self._validate_reload(bytes(fresh))
 
         # Preserve the bytearray identity as well as every materialized Table/DataCell identity.
         # Table.resync() adopts changed raw bytes; set_revert_point(False) is also required for
@@ -454,6 +448,8 @@ class RomImage:
         target = Path(path) if path else self.path
         if target is None:
             raise ValueError("no path to save to")
+        if self.checksum_reference_path is not None and target.resolve() == self.checksum_reference_path:
+            raise ChecksumError("Choose a different output file to preserve the full checksum reference.")
 
         # Nothing below mutates the live working image or any cell baseline until the atomic
         # replacement succeeds. This preserves the only pending-write marker on every failure
@@ -476,7 +472,7 @@ class RomImage:
                 f"checksum manager changed ROM image size from {len(self.data):,} "
                 f"to {len(candidate):,} bytes"
             )
-        _atomic_write_bytes(target, bytes(candidate))
+        atomic_write_bytes(target, bytes(candidate))
 
         self.data[:] = candidate
         for table in self._tables_by_key.values():

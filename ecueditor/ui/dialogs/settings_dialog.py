@@ -1,8 +1,9 @@
 from __future__ import annotations
 from dataclasses import replace
 from PySide6.QtWidgets import (QDialog, QFormLayout, QVBoxLayout, QTabWidget, QWidget,
-                               QSpinBox, QComboBox, QDialogButtonBox)
+                               QDialogButtonBox, QMessageBox)
 from PySide6.QtCore import Signal
+from ecueditor.ui.design.inputs import ChoiceBox, IntegerBox
 from ecueditor.core.settings import EditorSettings, save_settings
 
 class SettingsDialog(QDialog):
@@ -16,21 +17,21 @@ class SettingsDialog(QDialog):
         tabs = QTabWidget(); lay.addWidget(tabs)
 
         appearance = QWidget(); form = QFormLayout(appearance)
-        self.combo_theme = QComboBox(); self.combo_theme.addItems(["Dark", "Light", "System"])
+        self.combo_theme = ChoiceBox(); self.combo_theme.addItems(["Dark", "Light", "System"])
         self.combo_theme.setCurrentText(settings.theme.capitalize())
-        self.combo_colormap = QComboBox()
+        self.combo_colormap = ChoiceBox()
         self.combo_colormap.addItem("Viridis (perceptual)", "viridis")
         self.combo_colormap.addItem("Classic Rainbow", "rainbow")
         ix = self.combo_colormap.findData(settings.colormap)
         self.combo_colormap.setCurrentIndex(max(0, ix))
-        self.combo_table_density = QComboBox()
+        self.combo_table_density = ChoiceBox()
         for label, value in (("Normal", "normal"), ("Compact", "compact")):
             self.combo_table_density.addItem(label, value)
         ix = self.combo_table_density.findData(settings.table_density)
         if ix < 0:
             ix = self.combo_table_density.findData("normal")
         self.combo_table_density.setCurrentIndex(ix)
-        self.spin_font_size = QSpinBox(); self.spin_font_size.setRange(7, 24)
+        self.spin_font_size = IntegerBox(); self.spin_font_size.setRange(7, 24)
         self.spin_font_size.setValue(settings.font_size)
         self.combo_table_density.setToolTip(
             "Normal or compact table spacing; editor windows fit the resulting table automatically."
@@ -58,6 +59,12 @@ class SettingsDialog(QDialog):
 
     def accept(self) -> None:
         out = self.to_settings()
-        save_settings(out)
-        self.settings_changed.emit(out)
+        try:
+            save_settings(out)
+        except OSError as exc:
+            QMessageBox.warning(self, "Settings", f"Could not save settings.\n{exc}")
+            return
+        # The logger and dashboard share this settings instance.
+        vars(self._settings).update(vars(out))
+        self.settings_changed.emit(self._settings)
         super().accept()

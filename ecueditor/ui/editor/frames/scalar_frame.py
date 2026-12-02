@@ -31,16 +31,19 @@ class ScalarFrame(QWidget):
         self.grid.setVisible(False)                       # plumbing only
         self.grid.selectionModel().setCurrentIndex(
             model.index(0, 0), self.grid.selectionModel().SelectionFlag.SelectCurrent)
-        # mockup: the scalar frame has NO verb bar -- keep the menubar constructed (for its
-        # action plumbing/tests: action_undo_all etc.) but never add it to the visible layout.
         self.menubar = TableMenuBar(self.grid, parent=self, roms_provider=roms_provider)
+        self.menubar.hide()
 
         self._value = QLabel(); self._value.setFont(numeric_font(26))
         self._unit = QLabel(table.cells[0].scale.units)
         self._unit.setStyleSheet(f"color: {current_theme().text_dim};")
         self._edit = QLineEdit(); self._edit.setFont(numeric_font(26))
         self._edit.setVisible(False)
-        self._edit.editingFinished.connect(self._commit_edit)
+        self._edit.setEnabled(not table.definition.locked)
+        self._edit.editingFinished.connect(self.commit_pending_edit)
+        self._edit.installEventFilter(self)
+        self._value.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._value.setAccessibleName("Edit scalar value")
 
         scale = table.cells[0].scale
         fine, coarse_inc = scale.fine_increment, scale.coarse_increment
@@ -58,6 +61,7 @@ class ScalarFrame(QWidget):
         for label, coarse, sign in ((f"− {coarse_inc:g}", True, -1), (f"− {fine:g}", False, -1),
                                     (f"+ {fine:g}", False, +1), (f"+ {coarse_inc:g}", True, +1)):
             btn = QPushButton(label)
+            btn.setEnabled(not table.definition.locked)
             btn.clicked.connect(lambda _c=False, c=coarse, s=sign: self.bump(coarse=c, sign=s))
             self._buttons_layout.addWidget(btn, 0, len(self._buttons))
             self._buttons.append(btn)
@@ -93,7 +97,7 @@ class ScalarFrame(QWidget):
     def sizeHint(self) -> QSize:
         # Report the natural one-row size, not the current responsive arrangement:
         # workspace content fitting must not undo a user's narrow-window resize.
-        header = self.header.sizeHint()
+        header = self.header.natural_size_hint()
         value = self._value_host.sizeHint()
         buttons = [button.sizeHint() for button in self._buttons]
         return QSize(
@@ -129,27 +133,47 @@ class ScalarFrame(QWidget):
         fn(model, idx)
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.KeyPress:
+            if obj is self._edit and event.key() == Qt.Key.Key_Escape:
+                self._edit.setText(self._value.text())
+                self._finish_edit()
+                self._value.setFocus()
+                return True
+            if obj is self._value and event.key() in (Qt.Key.Key_F2, Qt.Key.Key_Return, Qt.Key.Key_Space):
+                self._begin_edit()
+                return True
         if obj is self._value and event.type() == QEvent.Type.MouseButtonDblClick:
             self._begin_edit()
             return True
         return super().eventFilter(obj, event)
 
     def _begin_edit(self) -> None:
+        if self._table.definition.locked:
+            return
         self._edit.setText(self._value.text())
         self._value.setVisible(False); self._edit.setVisible(True)
         self._edit.setFocus(); self._edit.selectAll()
 
-    def _commit_edit(self) -> None:
+    def _finish_edit(self) -> None:
+        self._edit.hide()
+        self._value.show()
+
+    def commit_pending_edit(self) -> bool:
+        if self._edit.isHidden():
+            return True
         model = self.grid.model()
-        try:
-            model.setData(model.index(0, 0), float(self._edit.text()), Qt.ItemDataRole.EditRole)
-        except ValueError:
-            pass                                          # non-numeric: keep the old value
-        self._edit.setVisible(False); self._value.setVisible(True)
+        if not model.setData(model.index(0, 0), self._edit.text(), Qt.ItemDataRole.EditRole):
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.showText(self._edit.mapToGlobal(self._edit.rect().bottomLeft()),
+                              "Enter a valid value or press Escape to cancel.", self._edit)
+            return False
+        self._finish_edit()
+        return True
 
     def _sync(self) -> None:
-        cell = self._table.cell_at(0, 0)
-        self._value.setText(cell.scale.format_value(cell.real()))
+        model = self.grid.model()
+        self._value.setText(model.data(model.index(0, 0)))
+        self._unit.setText(model.current_scale.units)
         self._value.setMinimumWidth(self._value.sizeHint().width())
         self._edit.setMinimumWidth(self._value.sizeHint().width() + 16)
         self._reflow_controls()

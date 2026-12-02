@@ -1,9 +1,10 @@
 from __future__ import annotations
 from typing import cast
 
-from PySide6.QtWidgets import QToolBar, QComboBox, QLineEdit, QLabel, QToolButton
-from PySide6.QtGui import QAction, QDoubleValidator, QKeySequence
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QToolBar, QLineEdit, QLabel, QToolButton
+from PySide6.QtGui import QAction, QDoubleValidator, QKeySequence, QRegularExpressionValidator
+from PySide6.QtCore import QRegularExpression, Qt
+from ecueditor.ui.design.inputs import ChoiceBox
 from ecueditor.ui.design.icons import icon
 from ecueditor.ui.editor import edit_ops
 from ecueditor.ui.editor.table_grid import TableGridWidget
@@ -21,7 +22,11 @@ class TableToolBar(QToolBar):
         self.action_inc_coarse.setShortcut(QKeySequence("+")); self.action_dec_coarse.setShortcut(QKeySequence("_"))
         self.addSeparator()
         self.addWidget(QLabel("Set:"))
-        self.set_value_edit = QLineEdit(); self.set_value_edit.setValidator(QDoubleValidator())
+        self.set_value_edit = QLineEdit()
+        self._decimal_validator = QDoubleValidator(self.set_value_edit)
+        self._hex_validator = QRegularExpressionValidator(
+            QRegularExpression(r"[+-]?(?:0[xX])?[0-9a-fA-F]+"), self.set_value_edit
+        )
         self.set_value_edit.setFixedWidth(70); self.addWidget(self.set_value_edit)
         self.action_set = self.addAction("Set")
         self.addSeparator()
@@ -51,7 +56,7 @@ class TableToolBar(QToolBar):
         self.action_enable3d = self.addAction("3D")
         self.action_enable3d.setIcon(icon("cube")); self.action_enable3d.setToolTip("3D surface")
         self.addSeparator()
-        self.addWidget(QLabel("Scale:")); self.scale_combo = QComboBox(); self.addWidget(self.scale_combo)
+        self.addWidget(QLabel("Scale:")); self.scale_combo = ChoiceBox(); self.addWidget(self.scale_combo)
 
         for act in (self.action_color, self.action_enable3d):
             btn = self.widgetForAction(act)
@@ -81,10 +86,15 @@ class TableToolBar(QToolBar):
         self.scale_combo.blockSignals(True); self.scale_combo.clear()
         if grid is not None:
             model = cast(TableGridModel, grid.model())
+            editable = not model.table.definition.locked
+            self.action_set.setEnabled(editable)
+            self.set_value_edit.setEnabled(editable)
+            self.math_operand_edit.setEnabled(editable)
             for a in (self.action_inc_fine, self.action_dec_fine, self.action_inc_coarse,
                       self.action_dec_coarse, self.action_add, self.action_subtract,
                       self.action_multiply, self.action_divide, self.action_increase_percent,
                       self.action_decrease_percent):
+                a.setEnabled(editable)
                 grid.addAction(a)          # +, _, and * fire when the grid has keyboard focus
             for sc in model.scales:
                 self.scale_combo.addItem(sc.units or "raw value")
@@ -98,6 +108,8 @@ class TableToolBar(QToolBar):
         if self._grid is None:
             return
         scale = cast(TableGridModel, self._grid.model()).current_scale
+        self.set_value_edit.setValidator(self._hex_validator if scale.is_hex else self._decimal_validator)
+        self.set_value_edit.setPlaceholderText("0x…" if scale.is_hex else "")
         units = f" {scale.units}" if scale.units else ""
         fine = f"{scale.fine_increment:g}{units}"
         coarse = f"{scale.coarse_increment:g}{units}"
@@ -123,15 +135,12 @@ class TableToolBar(QToolBar):
 
     def _on_set(self) -> None:
         if self._grid and self.set_value_edit.text():
+            model = cast(TableGridModel, self._grid.model())
             try:
-                value = float(self.set_value_edit.text())
+                value = model.current_scale.parse_value(self.set_value_edit.text())
             except ValueError:
                 return
-            edit_ops.set_value(
-                cast(TableGridModel, self._grid.model()),
-                self._sel(),
-                value,
-            )
+            edit_ops.set_value(model, self._sel(), value)
 
     def _on_math(self, operation, *, reject_zero: bool = False) -> None:
         if not self._grid or not self.math_operand_edit.text():

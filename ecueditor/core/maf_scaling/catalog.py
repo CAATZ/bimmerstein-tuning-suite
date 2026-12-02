@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+from ecueditor.core.files import atomic_write_bytes
 from ecueditor.core.settings import settings_path
 
 from .grids import CANONICAL_GRID_ID, CANONICAL_VOLTAGES_V, FLOW_UNIT, VOLTAGE_UNIT
@@ -155,6 +156,8 @@ def load_mafs(path: str | Path | None = None) -> tuple[MafRecord, ...]:
     if not target.is_file():
         return _shipped_records()
     document = json.loads(target.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise ValueError("user MAF catalog must be a JSON object")
     if document.get("catalog_version") != _USER_CATALOG_VERSION:
         raise ValueError("unsupported user MAF catalog version")
     records = tuple(_record_from_user_json(raw) for raw in document["records"])
@@ -211,9 +214,7 @@ def save_mafs(records, path: str | Path | None = None) -> Path:
         ],
     }
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_bytes(_canonical_bytes(document))
-    temporary.replace(target)
+    atomic_write_bytes(target, _canonical_bytes(document))
     if path is None:
         list_mafs.cache_clear()
         get_maf.cache_clear()

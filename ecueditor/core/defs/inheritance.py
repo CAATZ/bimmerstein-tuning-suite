@@ -1,23 +1,10 @@
-"""Definition-inheritance chain walk and role-based axis merge.
-
-Ported from `ms41def.py` (`chain_for`, `pick_rom`, `_ancestor_chain`, `resolve_tables`,
-lines ~93-183) with the same three laws: BASE-vs-derived scoping (most-derived
-non-None attribute wins per table name), 3D axes merged by ROLE (X/Y) rather than
-name, 2D's single axis merged across either accepted role tag, and `omit="true"`
-deleting a table from the effective set. The chain-walk
-functions (`_ancestor_chain`, `_resolved_addr_count`, `pick_rom`, `chain_for`) are
-ported verbatim; the per-key merge in `resolve_tables` is extended per the plan to
-also accumulate description/userlevel/locked/logparam, Switch `<state>` children,
-and BitwiseSwitch `<bit>` children. The final step constructs the frozen
-dataclasses from `ecueditor.core.defs.model` once the merge is complete, instead
-of returning plain dicts.
-"""
+"""Resolve table inheritance, axis roles and omitted tables across ROM definitions."""
 from __future__ import annotations
 from dataclasses import replace
 import logging
 from xml.etree import ElementTree as ET
 
-from ecueditor.core.defs.model import RomDefinition, RomId, TableDef, AxisDef, ScaleDef
+from ecueditor.core.defs.model import RomDefinition, TableDef, AxisDef, ScaleDef
 from ecueditor.core.defs.parser import _hexint, _dec, _romid_of_node
 from ecueditor.core.errors import DefinitionError
 
@@ -41,13 +28,7 @@ def _role(type_attr: str | None) -> str | None:
     return None
 
 
-def _scale_of(
-    node: ET.Element, inherited: ScaleDef | None = None
-) -> ScaleDef | None:
-    sc = node.find("scaling")
-    if sc is None:
-        return None
-
+def _scale_of(sc: ET.Element, inherited: ScaleDef | None) -> ScaleDef:
     base = inherited or ScaleDef("", "x", "", "0.00", 1.0, 2.0)
 
     def text(name: str, previous: str) -> str:
@@ -71,6 +52,17 @@ def _scale_of(
         fine_increment=number("fineincrement", base.fine_increment),
         coarse_increment=base.coarse_increment if coarse is None else float(coarse),
     )
+
+
+def _merge_scales(node: ET.Element, entry: dict) -> None:
+    # The first category is active until a Default (including an unlabeled scale) appears.
+    for scale in node.findall("scaling"):
+        category = scale.get("category", "Default").casefold()
+        active = entry.get("scale_category")
+        if active is None or category == active or category == "default":
+            inherited = entry.get("scale") if category == active else None
+            entry["scale"] = _scale_of(scale, inherited)
+            entry["scale_category"] = category
 
 
 def _description_of(node: ET.Element) -> str | None:
@@ -158,9 +150,7 @@ def _merge_axis(a: dict, ax: ET.Element) -> None:
         v = ax.get(k)
         if v is not None:
             a[k] = v
-    sc = _scale_of(ax, a.get("scale"))
-    if sc is not None:
-        a["scale"] = sc
+    _merge_scales(ax, a)
     data = ax.findall("data")
     if data:
         a["static"] = [d.text for d in data]
@@ -225,9 +215,7 @@ def _resolve_table_layers(layers: list[ET.Element]) -> dict[str, dict]:
             description = _description_of(tbl)
             if description is not None:
                 e["description"] = description
-            sc = _scale_of(tbl, e.get("scale"))
-            if sc is not None:
-                e["scale"] = sc
+            _merge_scales(tbl, e)
             # Replace a same-name state in place and append new states.
             for state in tbl.findall("state"):
                 item = (state.get("name", ""), state.get("data", "0"))
@@ -327,10 +315,6 @@ def _build_table(e: dict) -> TableDef:
     )
 
 
-def _rom_id_of(rom_el: ET.Element) -> RomId:
-    return _romid_of_node(rom_el)
-
-
 def _checksum_type_for_layers(layers: list[ET.Element]) -> str | None:
     result: str | None = None
     for rom_el in layers:
@@ -347,7 +331,7 @@ def resolve_rom_element(
     layers = _ancestor_chain(nodes_by_xmlid, leaf)
     eff = _resolve_table_layers(layers)
     tables: dict[str, TableDef] = {}
-    romid = _rom_id_of(leaf)
+    romid = _romid_of_node(leaf, nodes_by_xmlid)
     for name, e in eff.items():
         try:
             tables[name] = _build_table(e)

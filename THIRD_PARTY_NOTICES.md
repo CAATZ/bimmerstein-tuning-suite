@@ -33,7 +33,8 @@ BimmerStein Tuning Suite is not sponsored, endorsed by, or affiliated with the R
 
 The following files contain code ported from the sibling `MS41 Projects/Flasher` reference project:
 
-- `ecueditor/core/checksum/builtins/ms41.py` adapts `Flasher/checksum.py`.
+- `ecueditor/core/checksum/builtins/ms41.py` and the shared CRC-16 in
+  `ecueditor/core/checksum/crc.py` adapt `Flasher/checksum.py`.
 - `ecueditor/core/comms/transport/halfduplex.py` adapts the K-line echo handling from
   `Flasher/ds2.py`.
 

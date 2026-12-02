@@ -1,10 +1,11 @@
 from __future__ import annotations
 from PySide6 import QtWidgets
 import pyqtgraph as pg
+from ecueditor.ui.design.inputs import ChoiceBox, IntegerBox, NumberBox
 from ecueditor.core.logger.analysis.maf import MafAnalysis, MafFilters
 from ecueditor.core.logger.analysis.channels import ChannelMap
 from ecueditor.core.errors import ECUEditorError
-from ecueditor.ui.logger.analysis.common import confirm_reapply_dialog
+from ecueditor.ui.logger.analysis.common import confirm_reapply_dialog, plot_refresh_timer
 
 class MafTab(QtWidgets.QWidget):
     title = "MAF"
@@ -13,6 +14,7 @@ class MafTab(QtWidgets.QWidget):
         super().__init__(parent)
         self.engine = MafAnalysis(channel_map=channel_map, filters=MafFilters())
         self._recording = False
+        self._plot_timer = plot_refresh_timer(self, self.refresh_plot)
         self._rom = None                       # set by the main window via set_rom(); gates "Update MAF"
         self._definition = None                # set by the window via set_definition(); gates roles
         self._applied = False                  # apply-once guard (H1): armed by a non-raising apply
@@ -31,7 +33,7 @@ class MafTab(QtWidgets.QWidget):
         # --- filter fields: one QDoubleSpinBox per MafFilters threshold, named <field>_field, each seeded
         #     from the engine's current default so apply_filters() is a no-op until a field is edited ---
         def _dspin(value: float, lo: float, hi: float, decimals: int) -> QtWidgets.QDoubleSpinBox:
-            box = QtWidgets.QDoubleSpinBox()
+            box = NumberBox()
             box.setDecimals(decimals); box.setRange(lo, hi); box.setValue(value)
             return box
         self.afr_min_field      = _dspin(f.afr_min,        0.0,  100.0,   2)
@@ -48,7 +50,7 @@ class MafTab(QtWidgets.QWidget):
         self.tip_in_max_field   = _dspin(f.tip_in_max,     0.0,  1e6,     2)
 
         # --- polynomial order (3..20), seeded from MafFilters.poly_order ---
-        self.order_field = QtWidgets.QSpinBox()
+        self.order_field = IntegerBox()
         self.order_field.setRange(3, 20); self.order_field.setValue(f.poly_order)
 
         # --- buttons; each wired to an explicit slot ---
@@ -78,7 +80,7 @@ class MafTab(QtWidgets.QWidget):
         chan_box = QtWidgets.QGroupBox("Channels")
         chan_form = QtWidgets.QFormLayout(chan_box)
         for role, cid in self.engine.channel_map.roles.items():
-            combo = QtWidgets.QComboBox(); combo.setEditable(True)
+            combo = ChoiceBox(); combo.setEditable(True)
             combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
             combo.setCurrentText(cid)
             # Rebind on activated/editingFinished, NOT per-keystroke currentTextChanged: a
@@ -120,7 +122,10 @@ class MafTab(QtWidgets.QWidget):
 
     def on_sample(self, sample) -> None:
         if self._recording:
+            count = len(self.engine.points)
             self.engine.accept(sample)
+            if len(self.engine.points) != count and not self._plot_timer.isActive():
+                self._plot_timer.start()
 
     def apply_filters(self) -> None:
         f = self.engine.filters
@@ -143,6 +148,7 @@ class MafTab(QtWidgets.QWidget):
         try:
             self.engine.interpolate(self.order_field.value())
         except ValueError as exc:               # e.g. too few points for the order
+            self.refresh_plot()
             self._show_notes([str(exc)])
             return
         self.refresh_plot()
@@ -215,7 +221,12 @@ class MafTab(QtWidgets.QWidget):
 
     def _refresh_gate(self) -> None:
         missing = self.missing_roles()
-        self.update_btn.setEnabled(self._rom is not None and not missing)
+        enabled = False
+        if self._rom is not None and not missing:
+            tables = self._rom.tables
+            target = next((tables[name] for name in self.engine.table_candidates if name in tables), None)
+            enabled = target is None or not target.definition.locked
+        self.update_btn.setEnabled(enabled)
         if missing:
             bound = self.engine.channel_map.roles
             self._show_notes(["Configure channels — not in the loaded logger definition: "

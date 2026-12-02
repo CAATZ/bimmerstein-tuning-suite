@@ -1,5 +1,5 @@
 """Sparkline gauge: rolling polyline of self.history scaled to the body rect (spec §7).
-Pen chart_pens[0]; alarm pen is the one specified hard-coded exception, #ffffff (D4)."""
+Uses the chart color normally and the theme accent during an alarm."""
 from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QPainter, QPen

@@ -116,12 +116,12 @@ def parse_logger_definition(
     *,
     supported_protocol_ids: Collection[str] | None = None,
 ) -> LoggerDefinition:
-    raw = Path(path).read_text(encoding="utf-8", errors="replace")
-    raw = re.sub(r"<!DOCTYPE.*?\]>", "", raw, flags=re.DOTALL)
     try:
+        raw = Path(path).read_text(encoding="utf-8", errors="replace")
+        raw = re.sub(r"<!DOCTYPE.*?\]>", "", raw, flags=re.DOTALL)
         root = ET.fromstring(raw)              # comments (commented ecuparams) are dropped here
-    except ET.ParseError as exc:
-        raise DefinitionError(f"cannot parse logger def {path}: {exc}") from exc
+    except (OSError, ET.ParseError) as exc:
+        raise DefinitionError(f"Cannot read logger definition {path}: {exc}") from exc
     supported = set(supported_protocol_ids) if supported_protocol_ids is not None else {"DS2"}
     protocols = list(root.iter("protocol"))
     selected = next((p for p in protocols if (p.get("id") or "") in supported), None)
@@ -132,7 +132,12 @@ def parse_logger_definition(
             + (", ".join(available) if available else "none")
         )
     protocol_id = selected.get("id") or ""
-    channels = [_channel(ep) for ep in selected.iter("ecuparam")]
+    channels = []
+    for ep in selected.iter("ecuparam"):
+        try:
+            channels.append(_channel(ep))
+        except ValueError as exc:
+            raise DefinitionError(f"Invalid channel {ep.get('id')!r} in {path}: {exc}") from exc
     return LoggerDefinition(
         protocol_id=protocol_id,
         serial_params=_serial_params(selected),

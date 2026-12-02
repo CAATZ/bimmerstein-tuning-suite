@@ -1,11 +1,13 @@
 from __future__ import annotations
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Literal, Mapping, Sequence
 from ecueditor.core.comms.connection import ConnectionManager
 from ecueditor.core.comms.protocol.base import MemoryRead
-from ecueditor.core.loggerdef.channel import LoggerChannel, address_class
+from ecueditor.core.loggerdef.channel import (
+    Conversion, LoggerChannel, address_class, conversion_transform,
+)
 from ecueditor.core.loggerdef.parser import LoggerDefinition
 from ecueditor.core.errors import CommsError
 from ecueditor.core.rom.storage import storage_width
@@ -22,6 +24,24 @@ PollMode = Literal["auto", "batch", "memory"]
 class Sample:
     timestamp_ms: float
     values: Mapping[str, float]
+    conversions: Mapping[str, Conversion | None] = field(default_factory=dict)
+
+    def converted(
+        self, targets: Mapping[str, Conversion | None], *,
+        defaults: Mapping[str, Conversion | None] | None = None,
+    ) -> Sample:
+        """Convert values using their capture-time definitions, including queued samples."""
+        values = dict(self.values)
+        conversions = dict(self.conversions)
+        fallback = targets if defaults is None else defaults
+        for channel_id, target in targets.items():
+            if channel_id not in values:
+                continue
+            source = self.conversions.get(channel_id, fallback.get(channel_id))
+            factor, offset = conversion_transform(source, target)
+            values[channel_id] = values[channel_id] * factor + offset
+            conversions[channel_id] = target
+        return Sample(self.timestamp_ms, values, conversions)
 
 
 @dataclass(frozen=True)
@@ -238,7 +258,10 @@ class LoggerEngine:
                 for item in block.items:
                     chunk = payload[item.offset:item.offset + item.length]
                     values[item.channel.id] = item.channel.decode(chunk)
-            return Sample(timestamp_ms=self.clock(), values=values)
+            return Sample(
+                timestamp_ms=self.clock(), values=values,
+                conversions={ch.id: ch.conversion for ch, _ in selected if ch.id in values},
+            )
 
     def _is_current(self, generation: int) -> bool:
         with self._state_lock:

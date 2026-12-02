@@ -29,8 +29,8 @@ dependency versions used for each binary. Inno Setup 6 is also required to build
 python scripts/build_release.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
-That command preserves the established PyInstaller-only build. To build the transitional dual
-release, explicitly select both backends and the Python environment containing Nuitka:
+The default backend is PyInstaller. To build both Windows packages, select the environment
+containing Nuitka:
 
 ```powershell
 python scripts/build_release.py --backend both `
@@ -43,6 +43,10 @@ compiler cache between clean release builds. The command creates `release\<versi
 selected unpacked applications, portable ZIPs, installer EXEs, corresponding-source ZIP, release
 notes, build-environment inventories, and SHA-256 checksums.
 
+The builder stages a complete release before replacing the version directory. A successful
+rebuild replaces that directory's contents with the selected packages. Use `--output-root`
+with a different directory to keep other builds of the same version.
+
 For a portable and source build without the installer:
 
 ```powershell
@@ -53,9 +57,6 @@ python scripts/build_release.py --backend both `
 Both backends produce standalone directories rather than single-file executables. Each launcher EXE
 requires the DLLs and resources beside it. Distribute the complete portable ZIP or installer, not
 `BimmerStein-Tuning-Suite.exe` by itself.
-
-Windows builds must be produced on Windows. A future Linux package should be compiled natively on
-Linux from the same source; Nuitka does not cross-compile a Windows build into a Linux binary.
 
 ## Verification
 

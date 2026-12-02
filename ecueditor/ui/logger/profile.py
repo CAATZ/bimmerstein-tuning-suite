@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree as ET
+from ecueditor.core.files import atomic_write_bytes
 
 
 @dataclass
@@ -50,7 +51,7 @@ def save_profile(path: str | Path, profile: LoggerProfile) -> None:
                      "externals": "external"}[tag]
             for e in entries:
                 _entry_el(container, child, e)
-    ET.ElementTree(root).write(Path(path), encoding="utf-8", xml_declaration=True)
+    atomic_write_bytes(Path(path), ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
 def _parse_entries(container: ET.Element | None) -> list[ProfileEntry]:
@@ -70,6 +71,8 @@ def _parse_entries(container: ET.Element | None) -> list[ProfileEntry]:
 
 def load_profile(path: str | Path) -> LoggerProfile:
     root = ET.parse(Path(path)).getroot()
+    if root.tag != "profile":
+        raise ValueError("Choose a logger profile XML file.")
     serial = root.find("serial")
     logloc = root.find("logfilelocation")
     return LoggerProfile(
@@ -84,6 +87,7 @@ def load_profile(path: str | Path) -> LoggerProfile:
 
 def apply_profile(panel, profile: LoggerProfile) -> None:
     """Apply profile selections to the poll and presentation views."""
+    panel.unselect_all()
     for e in (*profile.parameters, *profile.switches, *profile.externals):
         try:
             panel.check(e.id)

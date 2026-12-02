@@ -5,7 +5,8 @@ import re
 from typing import Callable
 from ecueditor.core.errors import ScalingError
 
-_TOKEN = re.compile(r"<=|>=|==|!=|&&|\|\||[A-Za-z_]\w*|\d*\.\d+|\d+|[-+*/%(),<>!]")
+_NUMBER = re.compile(r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_TOKEN = re.compile(rf"<=|>=|==|!=|&&|\|\||[A-Za-z_]\w*|{_NUMBER.pattern}|\S")
 
 class _Parser:
     def __init__(self, source: str) -> None:
@@ -63,7 +64,7 @@ class _Parser:
         if t == "(":
             v = self._or(); self.eat(")"); return v
         if t == "x" or t == "X": return float(self.x)
-        if re.fullmatch(r"\d*\.\d+|\d+", t or ""): return float(t)
+        if _NUMBER.fullmatch(t or ""): return float(t)
         if re.fullmatch(r"[A-Za-z_]\w*", t or ""):            # function call
             self.eat("(")
             args = []
@@ -148,7 +149,7 @@ class _Compiler:
         if t == "(":
             f = self._or(); self.eat(")"); return f
         if t == "x" or t == "X": return lambda x: float(x)
-        if re.fullmatch(r"\d*\.\d+|\d+", t or ""):
+        if _NUMBER.fullmatch(t or ""):
             v = float(t); return lambda x: v
         if re.fullmatch(r"[A-Za-z_]\w*", t or ""):
             self.eat("(")

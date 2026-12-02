@@ -86,13 +86,20 @@ class MafAnalysis:
             self.points.append((mafv, v[r["learning"]] + v[r["correction"]]))
 
     def interpolate(self, order: int) -> None:
+        self._coeffs = None
         if not (3 <= order <= 20):
             raise ValueError(f"polynomial order must be 3..20, got {order}")
         if len(self.points) <= order:
             raise ValueError(f"need > {order} points to fit order {order}; have {len(self.points)}")
         xs = np.array([p[0] for p in self.points], dtype=float)
         ys = np.array([p[1] for p in self.points], dtype=float)
-        self._coeffs = np.polyfit(xs, ys, order)     # highest power first
+        if len(np.unique(xs)) <= order:
+            raise ValueError(f"Order {order} needs at least {order + 1} distinct MAF voltages.")
+        coeffs, _, rank, _, _ = np.polyfit(xs, ys - ys[0], order, full=True)
+        if rank <= order:
+            raise ValueError("MAF voltages are too close for this order. Use a lower order or a wider voltage range.")
+        coeffs[-1] += ys[0]
+        self._coeffs = coeffs
         self._order = order
 
     def correction_at(self, mafv: float) -> float:
@@ -177,11 +184,12 @@ class MafAnalysis:
         table, name = self._find_table(rom)
         if table is None:
             return [f"MAF scaling table not found (tried {', '.join(self.table_candidates)})"]
+        table.require_editable()
         axis, orient = self._volt_axis(table)
         if axis is None:
             return [f"MAF: {name!r} has no voltage breakpoint axis; nothing written"]
         f = self.filters
-        sx, sy = table.shape()                              # (size_x, size_y); cells are X-fastest row-major
+        sx = table.shape()[0]                              # cells are X-fastest row-major
         changed = 0
         for i, cell in enumerate(table.cells):
             bp = (i % sx) if orient == "x" else (i // sx)   # flat index -> volt-axis breakpoint index

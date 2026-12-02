@@ -14,6 +14,7 @@ class TableChooserDialog(QDialog):
                  parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Compare '{target_name}' to…")
+        self.resize(600, 460)
         self._picked = None
         self._target_shape = target_shape
         self._leaf_shapes: list = []
@@ -30,6 +31,7 @@ class TableChooserDialog(QDialog):
                     root.addChild(parent)
                 for name, tdef in rom.section_definitions(section.key).items():
                     leaf = QTreeWidgetItem([name])
+                    leaf.setToolTip(0, name)
                     leaf.setData(0, _ROM_ROLE, rom)
                     leaf.setData(0, _NAME_ROLE, name)
                     leaf.setData(0, _SECTION_ROLE, section.key)
@@ -44,6 +46,8 @@ class TableChooserDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         bb.accepted.connect(self._accept); bb.rejected.connect(self.reject); lay.addWidget(bb)
+        self._ok = bb.button(QDialogButtonBox.StandardButton.Ok)
+        self.tree.currentItemChanged.connect(self._update_ok)
         self._apply_shape_filter()
 
     def _on_double(self, item, _col) -> None:
@@ -57,13 +61,13 @@ class TableChooserDialog(QDialog):
 
     def _accept(self) -> None:
         it = self.tree.currentItem()
-        if it and it.data(0, _NAME_ROLE):
+        if it and not it.isDisabled() and it.data(0, _NAME_ROLE):
             self.select_table(
                 it.data(0, _ROM_ROLE),
                 it.data(0, _NAME_ROLE),
                 section=it.data(0, _SECTION_ROLE),
             )
-        self.accept()
+            self.accept()
 
     def select_table(self, rom, name: str, *, section: str | None = None):
         self._picked = rom.table(name, section=section)
@@ -77,6 +81,12 @@ class TableChooserDialog(QDialog):
         for leaf, shape in self._leaf_shapes:
             ok = show_all or shape == self._target_shape
             leaf.setDisabled(not ok)
+
+        self._update_ok()
+
+    def _update_ok(self, *_args) -> None:
+        item = self.tree.currentItem()
+        self._ok.setEnabled(bool(item and not item.isDisabled() and item.data(0, _NAME_ROLE)))
 
     def leaf_enabled_map(self) -> dict[str, bool]:
         return {leaf.text(0): not leaf.isDisabled() for leaf, _s in self._leaf_shapes}

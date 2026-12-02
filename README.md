@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="RELEASE_NOTES.md"><strong>Beta 17 release</strong></a>
+  <a href="RELEASE_NOTES.md"><strong>Beta 18 release notes</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf">User Manual</a>
   &nbsp;&middot;&nbsp;
@@ -20,18 +20,13 @@
 
 <p align="center">
   <code>Windows x64</code>&nbsp;&nbsp;
-  <code>BMW MS41 focused</code>&nbsp;&nbsp;
   <code>GPL-2.0-or-later</code>
 </p>
 
 ---
 
 BimmerStein Tuning Suite edits ECU calibration files, displays live data, records logs, and
-performs virtual-dyno analysis. BMW MS41 remains the byte-verified checksum focus, while
-definition-proven partial/full editing now extends the editor workflow to additional ECU families.
-
-This is an independent project with support for compatible XML definitions and calibration
-workflows.
+performs virtual-dyno analysis. It corrects checksums on supported BMW MS41, MS42, and MS43 files.
 
 <p align="center">
   <img src="manual/images/editor-overview.png" alt="BimmerStein Tuning Suite editor workspace" width="920">
@@ -39,26 +34,17 @@ workflows.
 
 ## Beta release
 
-This build is **0.1.0 Beta 17** (`0.1.0b17`):
+This build is **0.1.0 Beta 18** (`0.1.0b18`). It adds XDF calibration definitions and MS42/MS43 file checksums, corrects MS41 full-image program checksums, and improves saving, table editing, MAF scaling and logger recording.
 
-[BimmerStein Tuning Suite 0.1.0 Beta 17 release](RELEASE_NOTES.md)
+Choose the Windows x64, Windows x64 Nuitka or Windows 7 SP1 x64 Nuitka edition. Use the installer or extract the entire portable ZIP. The release also includes corresponding source, build-environment inventories and SHA-256 checksums. Windows may show an unknown-publisher warning for the unsigned installers.
 
-The release provides:
-
-- A standard Windows installer and portable ZIP.
-- A compiled Windows installer and portable ZIP (`Windows-x64-Nuitka-*`).
-- A Windows 7 SP1 x64 installer and portable ZIP (`Win7-x64-Nuitka-*`).
-- Corresponding-source ZIPs.
-- SHA-256 checksums and an exact build-environment inventory for each build backend.
-
-All portable executables require the DLLs and resources beside them. Extract the complete ZIP
-before running one. The modern Windows packages contain the same application and resources; the **Nuitka**
-suffix identifies only the compiled build backend. The executables are not code-signed, so Windows
-may display an unknown-publisher warning.
+[Beta 18 release notes](RELEASE_NOTES.md)
 
 ## Current capabilities
 
-- Open calibration BIN files using user-supplied compatible XML definitions.
+- Open calibration BINs with user-supplied RomRaider XML or XML-format XDF definitions.
+  Add files in **File > Definition Manager**. Recognized MS42/MS43 XDFs match the BIN's family,
+  software ID and size. For a generic XDF, select its filename when opening the matching BIN.
 - Show separate **Partial BIN** and **Full BIN** sections when duplicate definition framings prove
   how the calibration region maps into a full image.
 - Edit scalar values, switches, table values, and table axes.
@@ -82,9 +68,7 @@ may display an unknown-publisher warning.
 - Keep channel units fixed during CSV recording so samples retain the units in the file headers.
 - Display live data in tables, graphs, gauges, and dashboards.
 - Perform virtual-dyno analysis from recorded data.
-- Extend supported transports, protocols, definitions, checksums, and analyses through plugins.
-  External-source registration is available for plugin development, with logger-pane polling still
-  tracked as deferred work; memory-model selection remains a core-owned safety policy.
+- Extend transports, protocols, definitions, checksums, and analyses through plugins.
 
 ## Important safety information
 
@@ -92,10 +76,13 @@ may display an unknown-publisher warning.
 - Verify saved files before using them with any external flashing software.
 - BimmerStein Tuning Suite does **not** flash or write to an ECU. It edits files on disk and reads
   live ECU data.
-- Definition XML files are supplied by the user and are not included with the application.
-- Native checksum correction is currently limited to verified MS41 framings. Other ECU families
-  save requested edits without automatic checksum correction unless an explicit checksum plugin
-  or definition binding is configured.
+- Supply a calibration definition for your exact ECU software and BIN size. Logger definitions use XML.
+- Automatic checksum correction covers MS41 (24 KB partial or 256 KB full), MS42 (32 KB partial
+  or 512 KB full), and MS43 (64 KB partial or 512 KB full). For an MS43 partial, supply the
+  512 KB full BIN with the exact program used by that calibration. A modified program can keep
+  the same software ID and use different calibration monitor settings.
+- For other families, use a compatible checksum plugin or verify the saved BIN with a
+  family-specific checksum tool.
 - Flashing, Subaru SSM, generic OBD-II/ELM327, J2534, and Bluetooth transports are not implemented.
 
 DS2 live-data polling has been exercised on hardware. Beta testing is still needed across more ECU
@@ -120,11 +107,14 @@ The optional `d2xx` dependency adds FTDI D2XX transport support:
 python -m pip install -e ".[gui,comms,d2xx]"
 ```
 
-The headless command-line entry point is available as:
+Use `ecueditor-cli --help` to list the headless commands. To check an MS43 partial against
+its matching full BIN, run
 
 ```powershell
-ecueditor-cli --help
+ecueditor-cli checksum --def ms43.xml --bin partial.bin --reference full.bin
 ```
+
+Add `--correct` to write corrected checksums to the file named by `--bin`.
 
 For Windows executable and installer builds, see [BUILDING.md](BUILDING.md).
 

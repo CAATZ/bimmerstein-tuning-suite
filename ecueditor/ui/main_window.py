@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
-from PySide6.QtCore import Qt, QSize, QTimer
+from PySide6.QtCore import QObject, Qt, QSize, QTimer
 from ecueditor.ui.app import AppServices
 from ecueditor.metadata import PRODUCT_NAME, PRODUCT_TAGLINE, display_version
 from ecueditor.runtime_paths import user_manual_path
@@ -22,7 +22,9 @@ from ecueditor.ui.workspace.document_navigator import DocumentNavigator
 _log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QMetaObject
     from ecueditor.core.rom.image import RomImage
+    from ecueditor.ui.logger.window import LoggerWindow
 
 
 def _user_manual_path() -> Path:
@@ -67,15 +69,15 @@ class MainWindow(QMainWindow):
     def __init__(self, services: AppServices, parent=None) -> None:
         super().__init__(parent)
         self._services = services
-        self._logger_window = None             # single live logger window (Phase 6b)
-        self._enable3d_connection = None        # tracked 3D-action connection (H8: no bare disconnect)
-        self._inspector_connection = None       # tracked selectionModel().currentChanged rebind
+        self._logger_window: LoggerWindow | None = None
+        self._enable3d_connection: QMetaObject.Connection | None = None
+        self._inspector_connection: QMetaObject.Connection | None = None
         self._selected_rom = None               # last explicit tree/document ROM selection
         self._reloading_rom = False             # suppress edit routing during F5 reload
         self._open_frames: dict[tuple[object, ...], Any] = {}
         self.setWindowTitle(PRODUCT_NAME)
         from ecueditor.ui.design.icons import icon
-        self.setWindowIcon(icon("app"))               # spec §3: the app finally has a window icon
+        self.setWindowIcon(icon("app"))
         self.documents = DocumentArea()
         self.documents.documentClosed.connect(self._on_document_closed)
         self.document_navigator = DocumentNavigator(self.documents)
@@ -252,6 +254,8 @@ class MainWindow(QMainWindow):
         for a in (self.action_open, self.action_save, self.action_save_as,
                   self.action_close, self.action_refresh):
             self.menu_file.addAction(a)
+        self.action_checksum_reference = self.menu_file.addAction("Select Checksum Reference…")
+        self.action_checksum_reference.triggered.connect(self._select_checksum_reference)
         self.menu_file.addAction(self.action_def_manager)
         self.menu_file.addAction(self.action_maf_manager)
         self.menu_file.addSeparator(); self.menu_file.addAction(self.action_quit)
@@ -493,9 +497,9 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector_dock)
 
     def _build_statusbar(self) -> None:
-        from ecueditor.ui.workspace.status_chips import ChecksumChips, Chip
+        from ecueditor.ui.workspace.status_chips import ChecksumChips, Chip, DefinitionChip
         self.checksum_chips = ChecksumChips()
-        self.xmlid_chip = Chip("", "accent"); self.xmlid_chip.hide()
+        self.xmlid_chip = DefinitionChip("", "accent"); self.xmlid_chip.hide()
         self.level_chip = Chip("", "neutral")
         self.workspace_chip = Chip(self.documents.workspace_mode().title(), "neutral")
         self.statusBar().addPermanentWidget(self.workspace_chip)
@@ -538,25 +542,28 @@ class MainWindow(QMainWindow):
         self._update_window_title()
 
     def _update_status_chips(self, rom=None) -> None:
-        # rom=None means "look it up" (rom_opened/save/close/refresh call sites); an explicit rom
-        # (e.g. from _on_active_document_changed) tracks the just-activated document directly, since
-        # DocumentArea.active_document() only reflects a real activation, not a doc passed straight
-        # into the handler (see _on_active_document_changed below -- H11).
         if rom is None:
             rom = self._active_rom()
-        self.checksum_chips.set_report(rom.checksum_report() if rom is not None else None)
+        self.action_checksum_reference.setVisible(
+            rom is not None and (rom.checksum_reference_path is not None or rom.needs_checksum_reference)
+        )
         if rom is not None:
+            if rom.is_dirty() and rom.checksum_manager is not None:
+                self.checksum_chips.set_report(None, empty_text="Checksum pending")
+            else:
+                self.checksum_chips.set_report(rom.checksum_report(), empty_text="Checksum unavailable")
             xmlids = " / ".join(dict.fromkeys(
                 section.definition.romid.xmlid for section in rom.sections
             ))
-            self.xmlid_chip.setText(xmlids); self.xmlid_chip.show()
+            self.xmlid_chip.set_definition(xmlids); self.xmlid_chip.show()
         else:
+            empty_text = "Select a ROM" if self.rom_tree.rom_count() else "No ROM"
+            self.checksum_chips.set_report(None, empty_text=empty_text)
             self.xmlid_chip.hide()
         level = getattr(self._services.settings, "user_level", 5) if self._services.settings else 5
         self.level_chip.setText(f"Level ≤{level}")
 
     def _update_window_title(self) -> None:
-        from pathlib import Path
         rom = self._active_rom()
         if rom is None:
             self.setWindowTitle(PRODUCT_NAME); return
@@ -607,14 +614,41 @@ class MainWindow(QMainWindow):
             display_name = self._table_display_name(rom, table)
             self.documents.set_document_title(doc, f"{display_name}{qualifier} — {label}")
 
+    def _select_checksum_reference(self) -> bool:
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from ecueditor.core.errors import ChecksumError
+        rom = self._active_rom()
+        if rom is None:
+            return False
+        initial = rom.checksum_reference_path or (rom.path.parent if rom.path else "")
+        fn, _ = QFileDialog.getOpenFileName(
+            self, "Select matching 512 KiB MS43 full BIN", str(initial), "ROM images (*.bin);;All files (*)"
+        )
+        if not fn:
+            return False
+        try:
+            rom.set_checksum_reference(fn)
+        except (OSError, ChecksumError) as exc:
+            QMessageBox.warning(self, "Checksum reference", str(exc))
+            return False
+        self.rom_tree.refresh_rom_status(rom)
+        self._update_status_chips(rom)
+        return True
+
     def save_active_rom(self, *, save_as: bool) -> None:
         from PySide6.QtWidgets import QFileDialog, QMessageBox
-        from pathlib import Path
         from ecueditor.ui.editor.save_controller import save_rom
         rom = self._active_rom()
         if rom is None:
             self.statusBar().showMessage("Select a ROM window to save", 5000)
             return
+        for document in self.documents.documents():
+            if getattr(document, "rom", None) is rom:
+                commit = getattr(getattr(document, "frame", None), "commit_pending_edit", None)
+                if commit is not None and not commit():
+                    self.documents.set_active_document(document)
+                    self.statusBar().showMessage("Enter a valid scalar value before saving.", 5000)
+                    return
         target = rom.path
         if save_as or target is None:
             fn, _ = QFileDialog.getSaveFileName(self, "Save ROM As", str(target or ""),
@@ -622,10 +656,8 @@ class MainWindow(QMainWindow):
             if not fn:
                 return
             target = Path(fn)
-            if target.exists() and target != rom.path:
-                if QMessageBox.question(self, "Overwrite?", f"Overwrite {target.name}?") \
-                        != QMessageBox.StandardButton.Yes:
-                    return
+        if rom.needs_checksum_reference and not self._select_checksum_reference():
+            return
         try:
             save_rom(rom, target)
         except Exception as exc:      # OSError (PermissionError etc.) + any other save-path failure
@@ -633,15 +665,13 @@ class MainWindow(QMainWindow):
             return
         self._refresh_rom_views(rom)
         self._retitle_rom_documents(rom)
-        self.rom_tree.refresh_rom_status(rom)     # re-read checksum_report() -- ✗ badge post-save
-        self.rom_tree._refresh_rom_label(rom)
+        self.rom_tree.refresh_rom_status(rom)
         self._update_status_chips()
         self._update_window_title()
         self.statusBar().showMessage(f"Saved {target}", 5000)
 
     def _close_active_rom(self) -> None:
         from PySide6.QtWidgets import QMessageBox
-        from pathlib import Path
         rom = self._active_rom()
         if rom is None:
             self.statusBar().showMessage("Select a ROM window to close", 5000)
@@ -662,10 +692,13 @@ class MainWindow(QMainWindow):
             for key in [k for k in self._open_frames if k[0] == id(rom)]:
                 del self._open_frames[key]
         self.rom_tree.remove_rom(rom)
+        self._rebind_compare_references(rom)
         if self._selected_rom is rom:
             self._selected_rom = None
         if not self.rom_tree._roms:
             self._update_rom_actions(active=False)
+        if self._logger_window is not None:
+            self._logger_window.set_active_rom(self._active_rom())
         self._update_status_chips()
         self._update_window_title()
 
@@ -690,6 +723,27 @@ class MainWindow(QMainWindow):
             for key, value in list(self._open_frames.items()):
                 if value is document:
                     del self._open_frames[key]
+
+    def _rebind_compare_references(self, rom, replacement=None) -> None:
+        for document in self.documents.documents():
+            grid = getattr(document, "grid", None)
+            if grid is None:
+                continue
+            model = grid.model()
+            source = getattr(model, "_compare_source", None)
+            if source is None or isinstance(source, str):
+                continue
+            try:
+                section, name = rom.table_key(source)
+            except KeyError:
+                continue
+            if replacement is None:
+                model.compare_off()
+            else:
+                try:
+                    model.set_compare_table(replacement.table(name, section=section))
+                except KeyError:
+                    model.compare_off()
 
     def _refresh_active_rom(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -771,37 +825,13 @@ class MainWindow(QMainWindow):
             return
 
         active_document = self.documents.active_document()
-        compare_references: list[tuple[Any, str, str]] = []
-        for document in self.documents.documents():
-            if document in rom_documents:
-                continue
-            grid = getattr(document, "grid", None)
-            model = grid.model() if grid is not None else None
-            if model is None:
-                continue
-            source = getattr(model, "_compare_source", None)
-            if source is None or isinstance(source, str):
-                continue
-            try:
-                section, name = rom.table_key(source)
-            except KeyError:
-                continue
-            compare_references.append((model, section, name))
-
         self._reloading_rom = True
         try:
             for document in rom_documents:
                 self.documents.close_document(document, force=True)
 
             self.rom_tree.replace_rom(rom, replacement)
-
-            for model, section, name in compare_references:
-                try:
-                    model.set_compare_table(
-                        replacement.table(name, section=section)
-                    )
-                except KeyError:
-                    model.compare_off()
+            self._rebind_compare_references(rom, replacement)
 
             if active_document in self.documents.documents():
                 self.documents.set_active_document(active_document)
@@ -824,7 +854,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QFileDialog
         files, _ = QFileDialog.getOpenFileNames(self, "Open ROM(s)", "",
                                                 "ROM images (*.bin *.hex);;All files (*)")
-        self.open_files([__import__("pathlib").Path(f) for f in files])
+        self.open_files([Path(f) for f in files])
 
     def _open_rom_path(self, path, *, library=None):
         from ecueditor.core.rom.image import RomImage
@@ -837,7 +867,9 @@ class MainWindow(QMainWindow):
                 library,
                 settings=self._services.settings,
             )
-        except NoMatchingRomError:
+        except NoMatchingRomError as exc:
+            if exc.choices:
+                return self._force_load(path, library=library, choices=exc.choices)
             return self._force_load(path, library=library)
 
     def open_files(self, paths) -> None:
@@ -876,18 +908,25 @@ class MainWindow(QMainWindow):
         library = self._services.library if library is None else library
         return library.xmlids()
 
-    def _force_load(self, path, *, library=None):
+    def _force_load(self, path, *, library=None, choices=()):
         from ecueditor.core.rom.image import RomImage
         from ecueditor.ui.dialogs.force_load_dialog import ForceLoadDialog
         from PySide6.QtWidgets import QMessageBox
         library = self._services.library if library is None else library
-        xmlids = self._candidate_xmlids(library)
+        xmlids = choices or self._candidate_xmlids(library)
         if not xmlids:
-            QMessageBox.warning(self, "No definition found",
-                                f"No ECU definition matches:\n{path}")
+            if QMessageBox.question(self, "No definitions available",
+                                    "Add an XML or XDF in Definition Manager to open this BIN. "
+                                    "Open Definition Manager now?") == QMessageBox.StandardButton.Yes:
+                self._open_definition_manager()
+                if self._services.library.xmlids():
+                    return self._open_rom_path(path)
             return None
-        dlg = ForceLoadDialog(xmlids, self)
+        dlg = ForceLoadDialog(xmlids, self, multiple_matches=bool(choices))
         if dlg.exec() and dlg.selected_xmlid():
+            if choices:
+                return RomImage.open(path, library, selected_xmlid=dlg.selected_xmlid(),
+                                     settings=self._services.settings)
             return RomImage.force_open(
                 path,
                 library,
@@ -908,7 +947,6 @@ class MainWindow(QMainWindow):
         from ecueditor.ui.editor.table_frame import TableDocument
         from ecueditor.ui.editor.rom_tree import icon_name_for_table
         from ecueditor.ui.design.icons import icon
-        from pathlib import Path
         table = rom.table(table_or_name) if isinstance(table_or_name, str) else table_or_name
         section, name = rom.table_key(table)
         key = (id(rom), section, name)
@@ -959,7 +997,7 @@ class MainWindow(QMainWindow):
         if self._logger_window is not None:
             grid = getattr(doc, "grid", None)
             if grid is not None:
-                self._logger_window.register_editor_table(grid)   # live overlay (Phase 6b)
+                self._logger_window.register_editor_table(grid)
 
         grid = getattr(doc, "grid", None)
         if grid is not None:
@@ -1039,7 +1077,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Map Studio", f"Map Studio unavailable: {exc}")
             return
         studio.applyRequested.connect(
-            lambda proposal, target=studio: self._apply_map_studio(target, proposal)
+            lambda proposal, target=studio: self._apply_table_proposal(target, proposal)
         )
         label = Path(doc.rom.path).name if doc.rom.path else doc.rom.definition.romid.xmlid
         display_name = self._table_display_name(doc.rom, doc.table)
@@ -1050,10 +1088,6 @@ class MainWindow(QMainWindow):
             workspace_kind="mapstudio",
         )
         self._open_frames[key] = studio
-
-    def _apply_map_studio(self, studio, proposal) -> None:
-        """Commit a Studio proposal through the opening table's normal edit model."""
-        self._apply_table_proposal(studio, proposal)
 
     def _open_maf_scaling(self, doc) -> None:
         """Open one native MAF Scaling document for the current table."""
@@ -1095,12 +1129,12 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-        scaler = MafScalingDocument(
-            doc.rom,
-            doc.table,
-            manual_override=manual_override,
-            display_settings=self._services.settings,
-        )
+        try:
+            scaler = MafScalingDocument(doc.rom, doc.table, manual_override=manual_override,
+                                        display_settings=self._services.settings)
+        except ValueError as exc:
+            QMessageBox.warning(self, "MAF Scaling", str(exc))
+            return
         scaler.applyRequested.connect(
             lambda proposal, target=scaler: self._apply_table_proposal(target, proposal)
         )
@@ -1155,7 +1189,6 @@ class MainWindow(QMainWindow):
         setattr(view, "rom", doc.rom)
         setattr(view, "table", doc.table)
         from ecueditor.ui.design.icons import icon
-        from pathlib import Path
         label = Path(doc.rom.path).name if doc.rom.path else doc.rom.definition.romid.xmlid
         display_name = self._table_display_name(doc.rom, doc.table)
         self.documents.add_document(
@@ -1232,6 +1265,8 @@ class MainWindow(QMainWindow):
                 refresh_dependencies()
         self.documents.set_document_dirty(doc, doc.table.is_changed())
         self.rom_tree.set_dirty(doc.rom, doc.table, doc.table.is_changed())
+        self.inspector.refresh()
+        self._update_status_chips()
         self._update_window_title()
 
     def _on_active_document_changed(self, doc) -> None:
@@ -1246,9 +1281,6 @@ class MainWindow(QMainWindow):
             self.table_toolbar.bind(grid)
         else:
             self.table_toolbar.bind(None)
-        # H8: track the connection instead of a blanket disconnect() -- a bare
-        # triggered.disconnect() raises/warns (libpyside RuntimeWarning) once there is nothing
-        # connected, which happened whenever two non-3D frames activated back to back.
         if self._enable3d_connection is not None:
             self.table_toolbar.action_enable3d.triggered.disconnect(self._enable3d_connection)
             self._enable3d_connection = None
@@ -1259,26 +1291,19 @@ class MainWindow(QMainWindow):
         else:
             self.table_toolbar.action_enable3d.setEnabled(False)
         if self._logger_window is not None:
-            self._logger_window.set_active_rom(self._active_rom())   # (Phase 6b)
-        # H11: chips follow activation -- pass doc.rom directly (see _update_status_chips docstring).
+            self._logger_window.set_active_rom(self._active_rom())
         if doc is not None and hasattr(doc, "rom"):
             self._update_status_chips(doc.rom)
         else:
             self._update_status_chips()
         self._update_window_title()
-        # inspector follows the active grid's current cell (tracked rebind, offscreen-safe --
-        # same H8 pattern as _enable3d_connection above: a bare disconnect() raises/warns once
-        # nothing is connected).
         if self._inspector_connection is not None:
-            sel, conn = self._inspector_connection
-            sel.currentChanged.disconnect(conn)
+            QObject.disconnect(self._inspector_connection)
             self._inspector_connection = None
         self.inspector.set_document(doc)
         if grid is not None:
             sel = grid.selectionModel()
-            conn = lambda cur, _prev: self.inspector.show_index(cur)   # noqa: E731
-            sel.currentChanged.connect(conn)
-            self._inspector_connection = (sel, conn)
+            self._inspector_connection = sel.currentChanged.connect(self.inspector.show_index)
             self.inspector.show_index(sel.currentIndex())
 
     def _open_compare_images(self) -> None:
@@ -1291,7 +1316,6 @@ class MainWindow(QMainWindow):
         CompareImagesDialog(roms, self).exec()
 
     def _open_command_palette(self) -> None:
-        from pathlib import Path
         from ecueditor.ui.workspace.command_palette import CommandPalette, PaletteEntry
         level = getattr(self._services.settings, "user_level", 5) if self._services.settings else 5
         entries = []
@@ -1318,7 +1342,7 @@ class MainWindow(QMainWindow):
         pal.move(self.mapToGlobal(self.rect().center()) - pal.rect().center())
         pal.exec()
 
-    # --- logger composition (Phase 6b; INTERFACES ui/ contracts) ------------------------------
+    # --- logger composition --------------------------------------------------
     def _open_logger(self) -> None:
         if self._logger_window is not None:
             win = self._logger_window
@@ -1381,7 +1405,6 @@ class MainWindow(QMainWindow):
         """(path, needs_persist) -- needs_persist is True only for a fresh QFileDialog pick, so
         _open_logger persists it (after parse_logger_definition validates it) instead of on every
         launch that reuses the already-configured path."""
-        from pathlib import Path
         s = self._services.settings
         configured = getattr(s, "logger_definition_path", "") if s is not None else ""
         if configured and Path(configured).is_file():
@@ -1394,7 +1417,6 @@ class MainWindow(QMainWindow):
         return Path(path), True
 
     def _load_dyno_profiles(self, def_path):
-        from pathlib import Path
         from ecueditor.core.dyno.profile import load_car_profiles
         from ecueditor.core.errors import ECUEditorError
         s = self._services.settings
@@ -1411,10 +1433,6 @@ class MainWindow(QMainWindow):
 
     def _make_logger_controller_factory(self, definition):
         def factory(port: str):
-            # Composition per INTERFACES ui/: transport + protocol from the registries. open()/
-            # init() run blocking on the connect click; async connect is part of the PARKED
-            # pre-hardware bundle (docs/backlog.md "Phase 3 exit"). LoggerWindow.connect_clicked
-            # catches ECUEditorError raised from here.
             from ecueditor.core.comms.connection import ConnectionManager
             from ecueditor.core.comms.protocol.base import create_registered_protocol
             from ecueditor.core.comms.transport.base import open_best_transport
@@ -1464,19 +1482,14 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _open_definition_manager(self) -> None:
-        from pathlib import Path
         from ecueditor.ui.dialogs.definition_manager import DefinitionManagerDialog
         s = self._services.settings
         dlg = DefinitionManagerDialog(list(getattr(s, "definition_paths", []) or
                                            [str(p) for p in self._services.definition_paths]),
-                                      self)
+                                      self, settings=s)
         def _apply(library):
             self._services.library = library
             self._services.definition_paths = [Path(p) for p in dlg.paths()]
-            if s is not None:
-                s.definition_paths = dlg.paths()
-                from ecueditor.core.settings import save_settings
-                save_settings(s)
             self.statusBar().showMessage(
                 "Definition library updated (applies to newly opened or reloaded ROMs)",
                 6000,
@@ -1567,12 +1580,9 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, f"About {PRODUCT_NAME}",
             f"<b>{PRODUCT_NAME} {display_version(__version__)}</b><br>"
             f"{PRODUCT_TAGLINE}<br><br>"
-            "A modular ROM calibration editor, live data logger, "
-            "and virtual dyno.<br><br>"
             "Copyright © 2026 CAATZ and contributors.<br>"
             "Licensed under GPL-2.0-or-later.<br><br>"
-            "Complete license notices are installed beside the application.<br>"
-            "Icons: Lucide (ISC). Numeric font: JetBrains Mono (OFL).")
+            "Complete license notices are installed beside the application.")
 
     def _show_shortcuts(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -1588,6 +1598,7 @@ class MainWindow(QMainWindow):
             "\n"
             "Table editing (active frame)\n"
             "  Ctrl+Z            Undo Last Change\n"
+            "  Ctrl+Y            Redo Last Change\n"
             "  Ctrl+Shift+Z      Undo All\n"
             "  Ctrl+C            Copy Selection\n"
             "  Ctrl+Shift+C      Copy Table\n"

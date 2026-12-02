@@ -20,7 +20,7 @@ class _TablePanel(QWidget):
             from ecueditor.ui.editor.frames.switch_frame import BitwiseSwitchFrame
             self.body = BitwiseSwitchFrame(table)
             lay.addWidget(self.body)
-        elif not isinstance(table, BitwiseSwitchTable) and table.shape() == (1, 1):
+        elif table.shape() == (1, 1):
             from ecueditor.ui.editor.frames.scalar_frame import ScalarFrame
             scalar_frame = ScalarFrame(table, roms_provider=roms_provider)
             self.grid = scalar_frame.grid
@@ -32,7 +32,7 @@ class _TablePanel(QWidget):
             from ecueditor.ui.editor.frames.grid_frame import GridTableFrame
             grid_frame = GridTableFrame(table, roms_provider=roms_provider)
             self.grid = grid_frame.grid
-            self.menubar = grid_frame.menubar   # REQUIRED: existing tests read doc.menubar
+            self.menubar = grid_frame.menubar
             self.frame = grid_frame
             self.body = grid_frame
             lay.addWidget(grid_frame)

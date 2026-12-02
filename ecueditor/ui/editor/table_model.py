@@ -11,6 +11,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QColor
+from ecueditor.core.errors import ScalingError
 from ecueditor.core.scaling.scale import Scale
 from ecueditor.core.rom.table import Table
 from ecueditor.ui.design.colormaps import heat_color, text_color_for
@@ -171,17 +172,18 @@ class TableGridModel(QAbstractTableModel):
         value,
         role: int = Qt.ItemDataRole.EditRole,
     ) -> bool:
-        if role != Qt.ItemDataRole.EditRole or not index.isValid():
+        if (role != Qt.ItemDataRole.EditRole or not index.isValid()
+                or self._table.definition.locked):
             return False
         try:
-            raw = round(self.current_scale.to_raw(float(value)))
-        except (TypeError, ValueError, OverflowError):
+            raw = round(self.current_scale.to_raw(self.current_scale.parse_value(value)))
+        except (TypeError, ValueError, OverflowError, ScalingError):
             return False
         automatic_group = self._edit_depth == 0 and not self._restoring_history
         if automatic_group:
             self.begin_edit_group()
         self._record_before(index)
-        self._cell(index).set_raw(raw, clamp=True)      # clamp on entry (fact base 1.1 / spec 5.1)
+        self._cell(index).set_raw(raw, clamp=True)
         self._invalidate_value_caches()
         if automatic_group:
             self.end_edit_group()
@@ -270,8 +272,8 @@ class TableGridModel(QAbstractTableModel):
         assert axis is not None
         cell = axis.cell_at(section, 0)
         try:
-            raw = round(cell.scale.to_raw(float(value)))
-        except (TypeError, ValueError, OverflowError):
+            raw = round(cell.scale.to_raw(cell.scale.parse_value(value)))
+        except (TypeError, ValueError, OverflowError, ScalingError):
             return False
         automatic_group = self._edit_depth == 0 and not self._restoring_history
         if automatic_group:
@@ -288,6 +290,8 @@ class TableGridModel(QAbstractTableModel):
         return self._cell(index).raw
 
     def set_raw_at(self, index: QModelIndex, value: int) -> None:
+        if self._table.definition.locked:
+            return
         automatic_group = self._edit_depth == 0 and not self._restoring_history
         if automatic_group:
             self.begin_edit_group()
@@ -316,6 +320,8 @@ class TableGridModel(QAbstractTableModel):
         second conversion or silently clamps.  It works in table coordinates and
         is therefore independent of the grid's presentation transpose.
         """
+        if self._table.definition.locked:
+            return False
         sx, sy = self._table.shape()
         x_axis = self._table.x_axis
         x_role = "x"
@@ -573,10 +579,10 @@ class TableGridModel(QAbstractTableModel):
         return len(self._redo_stack)
 
     def can_undo(self) -> bool:
-        return bool(self._undo_stack)
+        return not self._table.definition.locked and bool(self._undo_stack)
 
     def can_redo(self) -> bool:
-        return bool(self._redo_stack)
+        return not self._table.definition.locked and bool(self._redo_stack)
 
     def _emit_history_state(self) -> None:
         self.historyChanged.emit(self.can_undo(), self.can_redo())
@@ -609,7 +615,7 @@ class TableGridModel(QAbstractTableModel):
         source: list[dict[_HistoryKey, int]],
         destination: list[dict[_HistoryKey, int]],
     ) -> bool:
-        if not source:
+        if self._table.definition.locked or not source:
             return False
         target = source.pop()
         inverse = {key: self._history_cell(key).raw for key in target}
@@ -754,7 +760,7 @@ class TableGridModel(QAbstractTableModel):
             return None
         cur = self.current_scale.to_real(self._cell(index).raw)
         if self._compare_mode == "percent":
-            return 0.0 if ref == 0 else (cur - ref) / abs(ref)     # fact base 1.1 getRealCompareChangeValue
+            return 0.0 if ref == 0 else (cur - ref) / abs(ref)
         return cur - ref
 
     def compare_extent(self) -> float:
@@ -834,7 +840,7 @@ class TableGridModel(QAbstractTableModel):
             return None
         return "increase" if cell.raw > cell.original else "decrease"
 
-    # --- live overlay (Phase-4 LiveOverlayBridge; model-driven, not selection) ---
+    # --- live overlay --------------------------------------------------------
     def set_live_cell(self, index) -> None:
         self._live_index = index if (index is not None and index.isValid()) else None
 
