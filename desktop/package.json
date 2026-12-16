@@ -1,0 +1,28 @@
+{
+  "name": "bimmerstein-tuning-suite",
+  "version": "0.2.0-beta.1",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "build": "vite build && cargo build --manifest-path src-tauri/Cargo.toml --locked",
+    "test:save": "node tests/first-save.mjs",
+    "test:workspace": "node tests/workspace.mjs",
+    "test:editing": "node tests/editing.mjs",
+    "test:playback": "node tests/playback.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.11.1",
+    "svelte": "^5.56.4",
+    "three": "^0.185.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7",
+    "@types/three": "^0.185.0",
+    "playwright-core": "^1.57",
+    "svelte-check": "^4.7.2",
+    "typescript": "^5.9.3",
+    "vite": "^8"
+  }
+}

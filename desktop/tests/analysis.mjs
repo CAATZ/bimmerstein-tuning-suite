@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+
+// Start with the synthetic 16×16 table open. The final apply is one undoable group.
+export async function checkAnalysis(page) {
+  const dialog = page.getByRole("dialog", {name:"Map Studio"});
+  await dialog.waitFor();
+  assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
+  const action = name => dialog.getByRole("button", {name,exact:true});
+  const preview = action("Preview");
+  const apply = action("Apply to table");
+  assert.ok(await apply.isDisabled());
+  const grid=dialog.locator(".scroll");
+  const bounds=()=>grid.evaluate(el=>[el.clientWidth,el.clientHeight,el.scrollWidth,el.scrollHeight]);
+  await action("Fit").click();
+  const fit=await bounds();
+  assert.deepEqual(fit.slice(0,2),fit.slice(2));
+  await action("Zoom in").click();
+  await action("Zoom out").click();
+  await action("Fit").click();
+  assert.deepEqual(await bounds(),fit);
+  const cell=i=>dialog.getByTestId("analysis-"+i);
+  await cell(0).click();
+  await cell(17).click({modifiers:["Control"]});
+  const copied=await cell(17).evaluate(el=>{
+    const data=new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent("copy",{bubbles:true,clipboardData:data,cancelable:true}));
+    return data.getData("text/plain");
+  });
+  assert.match(copied,/^\[Selection3D\]\n0(?:\.0+)?\tx\nx\t[\d.]+$/);
+  await cell(17).evaluate(el=>{
+    const data=new DataTransfer();
+    data.setData("text/plain","[Selection3D]\n20\tx\nx\t40");
+    el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,clipboardData:data,cancelable:true}));
+  });
+  await cell(0).filter({hasText:/^20(\.0+)?$/}).waitFor();
+  await cell(17).filter({hasText:/^40(\.0+)?$/}).waitFor();
+  assert.ok(await apply.isDisabled());
+  await action("Undo").click();
+  await cell(0).filter({hasText:/^0(\.0+)?$/}).waitFor();
+  await action("Redo").click();
+  await action("Reload Source").click();
+  await page.getByRole("button",{name:"Discard local work"}).click();
+  await cell(0).filter({hasText:/^0(\.0+)?$/}).waitFor();
+  assert.ok(await action("Redo").isDisabled());
+  await action("Resample axes").click();
+  await action("Detect Padding").click();
+  await dialog.getByText("Source · 16 × 16",{exact:true}).waitFor();
+  await cell(0).click();
+  await cell(17).click({modifiers:["Shift"]});
+  await action("Use Region").click();
+  await dialog.getByText("Source · 2 × 2",{exact:true}).waitFor();
+  await action("Find anomalies").click();
+  await dialog.getByRole("status").filter({hasText:"suspicious"}).waitFor();
+  assert.ok(await apply.isDisabled());
+
+  await action("Edit cells").click();
+  const point = dialog.getByTestId("analysis-34");
+  await point.click();
+  await point.press("Shift+ArrowRight");
+  await dialog.getByText("2 selected", {exact:true}).waitFor();
+  await action("Grow selection").click();
+  await dialog.getByText("12 selected", {exact:true}).waitFor();
+  await action("Repair selection").click();
+  const review=page.getByRole("dialog",{name:"Review proposed repair"});
+  await review.getByRole("button",{name:"Update Source",exact:true}).click();
+  await review.waitFor({state:"hidden"});
+  await dialog.getByRole("status").filter({hasText:"Source reviewed"}).waitFor();
+  assert.ok(await apply.isDisabled());
+  await preview.click();
+  await dialog.getByRole("status").filter({hasText:"12 cells · 0 breakpoints"}).waitFor();
+
+  await action("MAF scaling").click();
+  const multiplier = dialog.getByLabel("Flow multiplier");
+  await multiplier.fill("0.9");
+  await preview.click();
+  await dialog.getByText("5 V", {exact:true}).first().waitFor();
+  await dialog.locator('button:enabled').filter({hasText:"Apply to table"}).waitFor();
+  // All three preview layers share a native revision, but have different meshes.
+  const plot=dialog.getByLabel("Plot",{exact:true});
+  await plot.selectOption({label:"Surface"});
+  assert.equal(await dialog.getByTestId("surface").getByLabel("Slice",{exact:true}).count(),0);
+  const camera=dialog.getByLabel("Camera view",{exact:true});
+  await camera.selectOption("Top");
+  await plot.selectOption("Row");
+  await dialog.locator("figure .axis").waitFor();
+  await plot.selectOption("Column");
+  await plot.selectOption("Surface");
+  assert.equal(await camera.inputValue(),"Top","Studio keeps its camera across row and column inspection");
+  const peak=dialog.locator('[aria-label="Surface range"] span').first();
+  const resultPeak=Number(await peak.innerText());
+  assert.ok(await dialog.locator(".review").evaluate(el=>el.clientHeight>=el.parentElement.clientHeight-1),"Review uses the available pane");
+  await action("Source").click();
+  await peak.filter({hasText:"1016"}).waitFor();
+  assert.ok(resultPeak>900 && resultPeak<930);
+  await action("Difference").click();
+  await peak.filter({hasText:/^0$/}).waitFor();
+  await plot.selectOption({label:"Grid"});
+  await action("Back to result").click();
+  await multiplier.fill("0.95");
+  assert.ok(await apply.isDisabled());
+  await preview.click();
+  await apply.click();
+  await dialog.waitFor({state:"hidden"});
+}

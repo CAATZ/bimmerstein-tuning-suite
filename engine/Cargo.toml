@@ -1,0 +1,16 @@
+[package]
+name = "suite-engine"
+version = "0.2.0-beta.1"
+license = "GPL-3.0-or-later"
+edition = "2024"
+publish = false
+
+[dependencies]
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+csv = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_Communication", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }

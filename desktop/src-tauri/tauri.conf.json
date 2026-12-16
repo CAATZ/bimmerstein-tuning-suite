@@ -1,0 +1,13 @@
+{
+  "productName": "BimmerStein Tuning Suite",
+  "version": "0.2.0-beta.1",
+  "identifier": "com.bimmerstein.tuningsuite.rust",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": { "active": false, "publisher": "CAATZ", "copyright": "Copyright (C) 2026 CAATZ and contributors", "icon": ["icons/app.ico"] }
+}
