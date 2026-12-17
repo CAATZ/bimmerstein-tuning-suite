@@ -2,8 +2,9 @@
 
 **ECU Calibration and Data Logging**
 
-Version 0.1.0 Beta 18
-Windows x64
+**Python edition (deprecated)** · Version 0.1.0 Beta 18 · Windows x64
+
+All new development is in Rust. For the redesigned editor and Logger, [download the Rust Preview](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1) and follow the [Rust user guide](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/USER_GUIDE.md). The steps and screenshots below apply to Python Beta 18.
 
 BimmerStein Tuning Suite is a desktop calibration editor and live-data logger. It verifies and
 corrects checksums in supported BMW MS41, MS42, and MS43 files.

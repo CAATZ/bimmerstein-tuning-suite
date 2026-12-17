@@ -1,46 +1,53 @@
 <p align="center">
-  <img src="resources/icons/app.svg" alt="BimmerStein Tuning Suite logo" width="160">
+  <img src="resources/icons/app.svg" alt="BimmerStein Tuning Suite logo" width="112">
 </p>
 
 <h1 align="center">BimmerStein Tuning Suite</h1>
 
-<p align="center"><strong>ECU Calibration and Data Logging</strong></p>
+<p align="center">ECU calibration, data logging and analysis for Windows</p>
 
 <p align="center">
-  A focused Windows workspace for calibration editing, live data, logging, and analysis.
-</p>
-
-<p align="center">
-  <a href="RELEASE_NOTES.md"><strong>Beta 18 release notes</strong></a>
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1"><strong>Download Rust Preview 0.2.0 Beta 1</strong></a>
   &nbsp;&middot;&nbsp;
-  <a href="output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf">User Manual</a>
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/USER_GUIDE.md">Rust user guide</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/issues">Issues &amp; Feedback</a>
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/tree/rust-preview">Rust source</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/issues">Report an issue</a>
 </p>
 
-<p align="center">
-  <code>Windows x64</code>&nbsp;&nbsp;
-  <code>GPL-2.0-or-later</code>
-</p>
+**All new development is in Rust.** The Python edition is deprecated. The `main` branch keeps the Python source available for existing users.
 
----
+## Get started with Rust
 
-BimmerStein Tuning Suite edits ECU calibration files, displays live data, records logs, and
-performs virtual-dyno analysis. It corrects checksums on supported BMW MS41, MS42, and MS43 files.
+Open a table beside its 3D surface, compare maps across ROMs and save your workspace for the next file. Preview edits in Map Studio or open a recorded CSV in Logger to review a run without a vehicle.
+
+- **Windows 10 or 11, 64-bit** — Choose the `windows-x64` installer or portable ZIP.
+- **Windows 10, 32-bit** — Choose the `windows-x86` installer.
+- **Windows 7 SP1** — The 32-bit and 64-bit installers are experimental. Check the [release requirements](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1) before installing.
+
+**Moving from Python?** Install Rust in a separate folder. No Python installation is required. Rust keeps its own settings and does not load Python plugins. Add your XML or XDF files in **Definition Manager**.
+
+This is a prerelease. Logger testing covers recorded and simulated data. Physical adapters and vehicle communication remain unverified in Rust. Keep an untouched copy of each BIN and verify saved files. The editor does not flash ECUs.
+
+## Python edition · 0.1.0 Beta 18 (deprecated)
+
+[Python downloads](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b18) · [Python manual](manual/USER_MANUAL.md) · [Python manual (PDF)](output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf) · [Beta 18 release notes](RELEASE_NOTES.md)
+
+<details>
+<summary>Python workspace, features, safety and build instructions</summary>
 
 <p align="center">
   <img src="manual/images/editor-overview.png" alt="BimmerStein Tuning Suite editor workspace" width="920">
 </p>
 
-## Beta release
+### Beta release
 
-This build is **0.1.0 Beta 18** (`0.1.0b18`). It adds XDF calibration definitions and MS42/MS43 file checksums, corrects MS41 full-image program checksums, and improves saving, table editing, MAF scaling and logger recording.
+The Python build is **0.1.0 Beta 18** (`0.1.0b18`). It adds XDF calibration definitions and MS42/MS43 file checksums, corrects MS41 full-image program checksums, and improves saving, table editing, MAF scaling and logger recording.
 
 Choose the Windows x64, Windows x64 Nuitka or Windows 7 SP1 x64 Nuitka edition. Use the installer or extract the entire portable ZIP. The release also includes corresponding source, build-environment inventories and SHA-256 checksums. Windows may show an unknown-publisher warning for the unsigned installers.
 
-[Beta 18 release notes](RELEASE_NOTES.md)
-
-## Current capabilities
+### Current capabilities
 
 - Open calibration BINs with user-supplied RomRaider XML or XML-format XDF definitions.
   Add files in **File > Definition Manager**. Recognized MS42/MS43 XDFs match the BIN's family,
@@ -70,7 +77,7 @@ Choose the Windows x64, Windows x64 Nuitka or Windows 7 SP1 x64 Nuitka edition. 
 - Perform virtual-dyno analysis from recorded data.
 - Extend transports, protocols, definitions, checksums, and analyses through plugins.
 
-## Important safety information
+### Important safety information
 
 - Always keep an untouched backup of every BIN file.
 - Verify saved files before using them with any external flashing software.
@@ -89,7 +96,7 @@ DS2 live-data polling has been exercised on hardware. Beta testing is still need
 versions, interfaces, Windows configurations, and display-scaling settings. Multi-byte logger
 channels should be checked carefully because channel definitions may require explicit endianness.
 
-## Run from source
+### Run from source
 
 Use 64-bit Python 3.11 or newer on Windows:
 
@@ -118,7 +125,7 @@ Add `--correct` to write corrected checksums to the file named by `--bin`.
 
 For Windows executable and installer builds, see [BUILDING.md](BUILDING.md).
 
-## Documentation and support
+### Documentation and support
 
 - [User manual (PDF)](output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf)
 - [User manual (web-readable Markdown)](manual/USER_MANUAL.md)
@@ -133,12 +140,16 @@ application theme, definition-file version, affected table or parameter, exact r
 and screenshots when applicable. Do not attach proprietary or personal files unless you intend to
 share them.
 
+</details>
+
 ## License and provenance
 
-BimmerStein Tuning Suite is free software distributed under the GNU General Public License,
+The Python edition is free software distributed under the GNU General Public License,
 version 2 or, at your option, any later version (`GPL-2.0-or-later`). See [LICENSE](LICENSE) for the
 complete terms. Copyright (C) 2026 CAATZ and contributors.
 
 Some implementation, especially the virtual-dyno physics formulas, is adapted from RomRaider.
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for source references, retained copyright
 notices, and separately licensed bundled resources.
+
+The [Rust edition](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/LICENSE) is licensed under GPL-3.0-or-later.
