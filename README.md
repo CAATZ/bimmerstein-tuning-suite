@@ -1,155 +1,179 @@
 <p align="center">
-  <img src="resources/icons/app.svg" alt="BimmerStein Tuning Suite logo" width="112">
+  <img src="resources/icons/app.svg" alt="BimmerStein Tuning Suite logo" width="160">
 </p>
 
 <h1 align="center">BimmerStein Tuning Suite</h1>
 
-<p align="center">ECU calibration, data logging and analysis for Windows</p>
+<p align="center"><strong>ECU Calibration and Data Logging</strong></p>
 
 <p align="center">
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1"><strong>Download Rust Preview 0.2.0 Beta 1</strong></a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/USER_GUIDE.md">Rust user guide</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/tree/rust-preview">Rust source</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/issues">Report an issue</a>
+  A focused Windows workspace for calibration editing, live data, logging, and analysis.
 </p>
-
-**All new development is in Rust.** The Python edition is deprecated. The `main` branch keeps the Python source available for existing users.
-
-## Get started with Rust
-
-Open a table beside its 3D surface, compare maps across ROMs and save your workspace for the next file. Preview edits in Map Studio or open a recorded CSV in Logger to review a run without a vehicle.
-
-- **Windows 10 or 11, 64-bit** — Choose the `windows-x64` installer or portable ZIP.
-- **Windows 10, 32-bit** — Choose the `windows-x86` installer.
-- **Windows 7 SP1** — The 32-bit and 64-bit installers are experimental. Check the [release requirements](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1) before installing.
-
-**Moving from Python?** Install Rust in a separate folder. No Python installation is required. Rust keeps its own settings and does not load Python plugins. Add your XML or XDF files in **Definition Manager**.
-
-This is a prerelease. Logger testing covers recorded and simulated data. Physical adapters and vehicle communication remain unverified in Rust. Keep an untouched copy of each BIN and verify saved files. The editor does not flash ECUs.
-
-## Python edition · 0.1.0 Beta 18 (deprecated)
-
-[Python downloads](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b18) · [Python manual](manual/USER_MANUAL.md) · [Python manual (PDF)](output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf) · [Beta 18 release notes](RELEASE_NOTES.md)
-
-<details>
-<summary>Python workspace, features, safety and build instructions</summary>
 
 <p align="center">
-  <img src="manual/images/editor-overview.png" alt="BimmerStein Tuning Suite editor workspace" width="920">
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1"><strong>Download Rust Preview</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/USER_GUIDE.md">User Manual</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/tree/rust-preview">Rust Source</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/issues">Issues &amp; Feedback</a>
 </p>
 
-### Beta release
+<p align="center">
+  <code>0.2.0 Beta 1</code>&nbsp;&nbsp;
+  <code>Windows x64</code>&nbsp;&nbsp;
+  <code>Windows x86</code>&nbsp;&nbsp;
+  <code>GPL-3.0-or-later</code>
+</p>
 
-The Python build is **0.1.0 Beta 18** (`0.1.0b18`). It adds XDF calibration definitions and MS42/MS43 file checksums, corrects MS41 full-image program checksums, and improves saving, table editing, MAF scaling and logger recording.
+---
 
-Choose the Windows x64, Windows x64 Nuitka or Windows 7 SP1 x64 Nuitka edition. Use the installer or extract the entire portable ZIP. The release also includes corresponding source, build-environment inventories and SHA-256 checksums. Windows may show an unknown-publisher warning for the unsigned installers.
+BimmerStein Tuning Suite edits ECU calibration files, displays live data, records logs, and
+performs virtual-dyno analysis. It corrects checksums on supported BMW MS41, MS42, and MS43 files.
 
-### Current capabilities
+**All new development is in Rust.** The [Python edition](#python-edition) is deprecated.
+Its source remains on `main` for existing users.
 
-- Open calibration BINs with user-supplied RomRaider XML or XML-format XDF definitions.
-  Add files in **File > Definition Manager**. Recognized MS42/MS43 XDFs match the BIN's family,
-  software ID and size. For a generic XDF, select its filename when opening the matching BIN.
-- Show separate **Partial BIN** and **Full BIN** sections when duplicate definition framings prove
-  how the calibration region maps into a full image.
-- Edit scalar values, switches, table values, and table axes.
-- Propagate edits across tables that share the same physical axis data.
-- Copy, paste, interpolate selections, compare, undo, and create revert points.
-- Compare open images by table values, dimensions, and X/Y axes, including static axes.
-- Import a numeric table from a donor BIN with donor/current/result previews. Copy values and axes
-  with repeated edge padding, or resample values onto the current axes. Review storage rounding and
-  shared-table effects, then apply the import as one undoable edit from the table toolbar or Edit menu.
-- Open curves and maps in the integrated Map Studio to expand padded low-density tables, resample
-  onto editable breakpoint grids, repair or smooth values, and review changes before one-step apply.
-- Scale the current MAF table or a managed transfer function directly into a definition-backed
-  256-cell table, with MS41, MS43, or custom electrical inputs, editable catalog defaults, and an
-  explicit override for renamed MAF tables.
-- Reload the selected BIN using the current definition-file priority, closing its windows and
-  resetting its tree to the freshly opened layout: BIN and sections expanded, categories collapsed.
-  Unsaved edits and unapplied utility work require confirmation. Other open BINs remain unchanged.
-- Inspect parameter descriptions, storage addresses, scaling, ranges, and related metadata.
-- Use deterministic content-sized table windows with compact or normal table density.
-- Poll and record DS2 live data through supported serial transports.
-- Keep channel units fixed during CSV recording so samples retain the units in the file headers.
-- Display live data in tables, graphs, gauges, and dashboards.
-- Perform virtual-dyno analysis from recorded data.
-- Extend transports, protocols, definitions, checksums, and analyses through plugins.
+<p align="center">
+  <img src="manual/images/editor-overview.png" alt="Ignition timing table with the ROM tree and Cell Inspector in Python Beta 18" width="920">
+  <br>
+  <em>Ignition timing table and Cell Inspector · Python Beta 18</em>
+</p>
 
-### Important safety information
+## Beta release
 
-- Always keep an untouched backup of every BIN file.
-- Verify saved files before using them with any external flashing software.
-- BimmerStein Tuning Suite does **not** flash or write to an ECU. It edits files on disk and reads
-  live ECU data.
-- Supply a calibration definition for your exact ECU software and BIN size. Logger definitions use XML.
-- Automatic checksum correction covers MS41 (24 KB partial or 256 KB full), MS42 (32 KB partial
-  or 512 KB full), and MS43 (64 KB partial or 512 KB full). For an MS43 partial, supply the
-  512 KB full BIN with the exact program used by that calibration. A modified program can keep
-  the same software ID and use different calibration monitor settings.
-- For other families, use a compatible checksum plugin or verify the saved BIN with a
-  family-specific checksum tool.
-- Flashing, Subaru SSM, generic OBD-II/ELM327, J2534, and Bluetooth transports are not implemented.
+**0.2.0 Beta 1 · Rust Preview** introduces a redesigned editor and Logger. Open a map beside
+its 3D surface, link selections across two ROMs, and save the layout for the next file.
+Map Studio pairs the original map with the proposed result or a view of the differences.
+Logger can analyze a selected interval of a recording at full resolution.
 
-DS2 live-data polling has been exercised on hardware. Beta testing is still needed across more ECU
-versions, interfaces, Windows configurations, and display-scaling settings. Multi-byte logger
-channels should be checked carefully because channel definitions may require explicit endianness.
+[Beta 1 release notes and downloads](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1)
 
-### Run from source
+| Windows | Installer | Portable |
+| --- | --- | --- |
+| Windows 10 or 11 · 64-bit | [Setup x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.1/BimmerStein-Tuning-Suite-0.2.0-beta.1-windows-x64-Setup.exe) | [ZIP x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.1/BimmerStein-Tuning-Suite-0.2.0-beta.1-windows-x64.zip) |
+| Windows 10 · 32-bit | [Setup x86](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.1/BimmerStein-Tuning-Suite-0.2.0-beta.1-windows-x86-Setup.exe) | — |
+| Windows 7 SP1 · Experimental | [Setup x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.1/BimmerStein-Tuning-Suite-0.2.0-beta.1-win7-x64-experimental-Setup.exe) · [Setup x86](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.1/BimmerStein-Tuning-Suite-0.2.0-beta.1-win7-x86-experimental-Setup.exe) | — |
 
-Use 64-bit Python 3.11 or newer on Windows:
+Run Setup for your Windows account, or extract the entire portable ZIP and open
+`BimmerStein-Tuning-Suite.exe`. The packages are unsigned and require WebView2.
+You can install Rust alongside Python in a separate folder. Rust keeps its own settings
+and does not require Python.
+
+**Windows 7 SP1** requires the Universal C Runtime (KB2999226 or later) and WebView2 Runtime 109
+before installation. WebView2 109 no longer receives security updates. The additional builds
+were tested on Windows 11. Native Windows 7 and 32-bit Windows installations remain unverified.
+
+## Current capabilities
+
+### Calibration editor
+
+- Open BINs with your own XML or XDF definitions. Set file priority in **File → Definition Manager**.
+  Check the ECU family, software ID, and image size before choosing a definition.
+- Browse **Partial BIN** and **Full BIN** sections. When two entries refer to the same bytes,
+  the ROM tree shows the preferred entry. Press **Ctrl+K** to find a table across open ROMs.
+- Edit scalars, switches, individual bits, table values, and axis breakpoints. Inspect raw and
+  scaled values, addresses, file offsets, ranges, and other tables that share the same storage.
+- Copy and paste values with or without axes, interpolate a selection, undo edits, and set
+  revert points. **F5** reloads the selected BIN and its definitions and reopens compatible windows.
+- Adjust table density, arrange windows automatically, or switch to **Freeform** and back.
+  Select a cell on the grid to locate it on a curve or 3D surface.
+
+### Compare, import, and Map Studio
+
+- Compare a table with its original values, another table in the same BIN, or a table in a
+  different BIN. Compare two ROMs by parameter, dimensions, breakpoints, or byte offset.
+- Preview **Donor**, **Current**, **Result**, and **Difference** before importing. Copy values
+  and axes with repeated edge padding or resample to the destination breakpoints. Check rounding
+  and shared fields, then apply the import as one undoable edit.
+- In **Map Studio**, expand padded tables, resample editable axes, repair anomalies, and smooth
+  values. Link the two panes in **Split view** to check the same cells before applying changes.
+- Scale a 256-value MAF table from the current curve or a saved transfer function. Choose
+  MS41, MS43, or custom electrical inputs and review the flow curve before applying it.
+
+### Logger and analysis
+
+- Press **Ctrl+L** to open Logger. Choose **More sources → Demo data** to explore without a
+  vehicle, **Open log…** to review a CSV, or **Connect…** to configure a DS2 session.
+- View channels in tables, graphs, and gauges. Record samples to CSV, set a recording trigger,
+  compare logs, and export plots. Channel units stay fixed during recording.
+- Select an interval for virtual-dyno, elapsed-time, AFR, MAF, or injector analysis.
+  Dyno and elapsed-time capture continue when you switch tabs.
+
+## Important safety information
+
+- Keep an untouched backup of the original BIN and its definition. **Ctrl+S overwrites the
+  selected file.** Use **Ctrl+Shift+S** for Save As, then reopen and verify the result.
+- The suite edits files on disk and reads ECU data. It **does not flash or write to an ECU**.
+- Automatic checksum correction covers supported MS41 (24 KiB partial or 256 KiB full),
+  MS42 (32 KiB partial or 512 KiB full), and MS43 (64 KiB partial or 512 KiB full) images.
+  For an MS43 partial, supply the matching full BIN with the exact program revision.
+  A matching software ID alone is insufficient.
+- If the editor reports **No checksum method**, verify the file independently before using it.
+- The Rust Logger offers COM serial and FTDI D2XX connections. Testing covers replay and
+  simulated DS2 communication. Physical adapters and vehicle communication remain unverified.
+  Check channel units and byte order against your logger XML.
+- Virtual-dyno results are estimates. Check the vehicle profile, gear, and units for each run.
+
+## Run from source
+
+For Windows x64, start with the [Rust source](https://github.com/CAATZ/bimmerstein-tuning-suite/tree/rust-preview) and the
+[Windows build instructions](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/BUILD.md). From the source root, run these
+commands in PowerShell after installing the prerequisites.
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e ".[gui,comms]"
-python -m ecueditor
+pnpm.cmd --dir desktop install --frozen-lockfile --ignore-scripts
+cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path desktop/src-tauri/Cargo.toml
+cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path engine/Cargo.toml
+pwsh -NoProfile -File ./tools/Build-Portable.ps1
+.\release\portable\BimmerStein-Tuning-Suite.exe --demo
 ```
 
-The optional `d2xx` dependency adds FTDI D2XX transport support:
+For Windows 10 x86 and the experimental Windows 7 builds, use the
+[Windows compatibility source ZIP](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.1/BimmerStein-Tuning-Suite-0.2.0-beta.1-windows-compatibility-source.zip)
+and its included build instructions. The [release](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1) includes dependency
+archives and separate SHA-256 checksums for the original and additional packages.
+
+Run `.\suite.exe --help` from the application folder to list the available commands.
+To check an MS43 partial against its matching full BIN, run
 
 ```powershell
-python -m pip install -e ".[gui,comms,d2xx]"
+.\suite.exe checksum --def ms43.xml --bin partial.bin --reference full.bin
 ```
 
-Use `ecueditor-cli --help` to list the headless commands. To check an MS43 partial against
-its matching full BIN, run
+Add `--correct --out corrected.bin` to write a separate copy. Using `--correct` alone
+updates the input file in place.
 
-```powershell
-ecueditor-cli checksum --def ms43.xml --bin partial.bin --reference full.bin
-```
+## Documentation and support
 
-Add `--correct` to write corrected checksums to the file named by `--bin`.
-
-For Windows executable and installer builds, see [BUILDING.md](BUILDING.md).
-
-### Documentation and support
-
-- [User manual (PDF)](output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf)
-- [User manual (web-readable Markdown)](manual/USER_MANUAL.md)
-- [Build and release instructions](BUILDING.md)
-- [Beta release notes](RELEASE_NOTES.md)
-- [Third-party notices](THIRD_PARTY_NOTICES.md)
-- [GNU GPL license](LICENSE)
+- [Rust user manual](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/USER_GUIDE.md) · Also available offline under **Help → User Manual**
+- [Build and installer instructions](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/BUILD.md)
+- [Beta 1 release notes and known limitations](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1)
 - [Report a bug or request a feature](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
 
-Useful bug reports include the ECU/ROM version, Windows version, display-scaling percentage,
-application theme, definition-file version, affected table or parameter, exact reproduction steps,
-and screenshots when applicable. Do not attach proprietary or personal files unless you intend to
-share them.
+Include the edition and version, Windows version, display scaling, theme, ECU or ROM version,
+definition version, affected table, and steps to reproduce the issue. Remove personal details,
+vehicle identifiers, and local paths from screenshots and logs. Keep proprietary files private.
 
-</details>
+## Python edition
+
+**0.1.0 Beta 18 is deprecated.** The original Windows x64, Windows x64 Nuitka, and Windows 7 SP1
+x64 Nuitka builds remain available. Rust does not automatically import Python settings or load
+Python plugins. Add your definitions in **Definition Manager** when moving to Rust.
+
+- [Beta 18 downloads](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.1.0b18) · [Release notes](RELEASE_NOTES.md)
+- [Python user manual (PDF)](output/pdf/BimmerStein-Tuning-Suite-User-Manual.pdf) · [Web manual](manual/USER_MANUAL.md)
+- [Original capabilities](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/v0.1.0b18/README.md#current-capabilities) · [Python setup and CLI](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/v0.1.0b18/README.md#run-from-source) · [Build instructions](BUILDING.md)
 
 ## License and provenance
 
-The Python edition is free software distributed under the GNU General Public License,
-version 2 or, at your option, any later version (`GPL-2.0-or-later`). See [LICENSE](LICENSE) for the
-complete terms. Copyright (C) 2026 CAATZ and contributors.
+Copyright © 2026 CAATZ and contributors. BimmerStein Tuning Suite is free software distributed
+under the GNU General Public License.
 
-Some implementation, especially the virtual-dyno physics formulas, is adapted from RomRaider.
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for source references, retained copyright
-notices, and separately licensed bundled resources.
+- **Rust** — [GPL-3.0-or-later](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/LICENSE) · [Source and third-party notices](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/THIRD_PARTY_NOTICES.md)
+- **Python** — [GPL-2.0-or-later](LICENSE) · [Source and third-party notices](THIRD_PARTY_NOTICES.md)
 
-The [Rust edition](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/LICENSE) is licensed under GPL-3.0-or-later.
+The virtual-dyno calculations include formulas adapted from RomRaider.
+The notices for each edition include source references, retained copyright notices, and
+separately licensed bundled resources.
