@@ -1,17 +1,20 @@
 # BimmerStein Tuning Suite
 
-**0.2.0 Beta 1 · Rust Preview · Windows x64**
+**[Download Rust Preview 0.2.0 Beta 1 for Windows](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1)** · [Rust user guide](docs/USER_GUIDE.md) · [Report an issue](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
 
-The redesigned workspace brings tables, curves and 3D surfaces together in layouts you can save and reuse. Edit calibration files with XML or XDF definitions, compare ROMs, preview changes in Map Studio and analyze recorded logs. This preview runs alongside the Python edition and keeps its own settings.
+All new development is in Rust. The [Python edition](https://github.com/CAATZ/bimmerstein-tuning-suite/tree/main) is deprecated. You can keep both editions installed in separate folders. Rust keeps its own settings and does not require Python.
+
+The redesigned workspace brings tables, curves and 3D surfaces together in layouts you can save and reuse. Edit calibration files with XML or XDF definitions, compare ROMs, preview changes in Map Studio and analyze recorded logs.
 
 ## Choose a Windows download
 
-[Download the Rust Preview](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1) for Windows 10 and 11 x64. Both packages require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Both are unsigned and contain the same application.
+Choose the package for your Windows installation from the release assets. All packages are unsigned.
 
-- **Setup.exe** installs **BimmerStein Tuning Suite (Rust Preview)** for your Windows account. Launch it from Start or choose the optional desktop shortcut. Use Windows Settings → Apps to uninstall it.
-- **Portable ZIP** runs from a folder of your choice. Extract the entire archive to a new folder and open `BimmerStein-Tuning-Suite.exe`.
+- **Windows 10 or 11, 64-bit** — Use the original `windows-x64` installer or extract the entire portable ZIP and open `BimmerStein-Tuning-Suite.exe`.
+- **Windows 10, 32-bit** — Choose the `windows-x86` installer. Both modern architectures require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **Windows 7 SP1, experimental** — Choose `win7-x86-experimental` for 32-bit Windows or `win7-x64-experimental` for 64-bit Windows. Install only on a system with the Universal C Runtime (KB2999226 or later) and WebView2 Runtime 109 already available. Setup does not install these prerequisites. WebView2 109 no longer receives security updates. Native Windows 7 operation remains unverified.
 
-Use a separate folder from the Python edition. The installer and portable Rust builds share the same Rust settings.
+Setup installs for your Windows account. Launch the app from Start or the optional desktop shortcut. Each installer has its own program folder and uninstall entry. All Rust builds share settings. For direct FTDI access, the driver library must match the application's architecture.
 
 ## Try it without a vehicle
 
@@ -34,8 +37,8 @@ The Rust profile lives under `%LOCALAPPDATA%\com.bimmerstein.tuningsuite.rust`. 
 Logger testing covers playback and simulated DS2 communication. Physical adapters, vehicle timing and recovery remain unverified. Broader Windows testing, including moving between monitors with different scaling, is still pending. The Rust preview does not load Python plugins or import Python settings automatically.
 
 - [User guide](docs/USER_GUIDE.md)
-- [Changes and known limitations](RELEASE_NOTES.md)
-- [Build from source](docs/BUILD.md)
+- [Release notes and known limitations](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1)
+- [Build for Windows x64](docs/BUILD.md). For Windows 10 x86 and experimental Windows 7 builds, use the [Windows compatibility source ZIP](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.1/BimmerStein-Tuning-Suite-0.2.0-beta.1-windows-compatibility-source.zip) and its included build instructions.
 - [Report an issue](https://github.com/CAATZ/bimmerstein-tuning-suite/issues) with the preview version, Windows version, display scaling and reproduction steps. Use generated examples. Remove vehicle identifiers, personal details and local paths from screenshots and logs before sharing.
 
 ## License
