@@ -131,7 +131,10 @@ pub(super) fn recording(
     }))
 }
 
-pub(super) fn samples(csv: &str, analysis: Analysis) -> Result<Vec<Input>, String> {
+pub(super) fn samples(
+    csv: &str,
+    analysis: Analysis,
+) -> Result<(Vec<Input>, Option<String>), String> {
     let mut reader = csv::ReaderBuilder::new()
         .flexible(true)
         .from_reader(csv.as_bytes());
@@ -163,41 +166,46 @@ pub(super) fn samples(csv: &str, analysis: Analysis) -> Result<Vec<Input>, Strin
             _ => (),
         }
     }
-    // An exact ID can override an earlier column matched by name.
+    // An exact ID can override an earlier column matched by name. The unused
+    // readings must not affect a different analysis, including its warnings.
+    match analysis {
+        Analysis::Power => channels[1] = None,
+        Analysis::Et => {
+            channels[0] = None;
+            channels[2] = None;
+        }
+    }
     let [rpm, speed, throttle] =
         channels.map(|index| index.map_or("", |i| crate::logger::column(&headers[i]).2));
     if matches!(analysis, Analysis::Power) {
         super::validate_power_units(rpm, throttle)?;
     }
     let speed_units = speed_unit(speed);
+    let width = headers.len();
+    let mut readings = crate::logger::CsvReadings::default();
     let mut result = Vec::new();
     for (i, line) in reader.records().enumerate() {
         let row = line.map_err(|e| e.to_string())?;
-        let cell = |idx| {
-            row.get(idx)
-                .ok_or_else(|| format!("Short CSV row {}", i + 2))
-        };
-        let value = |index: Option<usize>| -> Result<Option<f64>, String> {
-            if let Some(idx) = index
-                && !cell(idx)?.trim().is_empty()
-            {
-                return number(cell(idx)?).map(Some);
-            }
-            Ok(None)
-        };
-        let t = number(cell(column)?)? * scale;
+        if row.len() > width {
+            return Err(format!("Check channel count on CSV row {}", i + 2));
+        }
+        let mut value =
+            |index: Option<usize>, name: &str| readings.parse(row.get(index?)?, i + 2, name);
+        let t = number(row.get(column).unwrap_or_default())
+            .map_err(|_| format!("Check timestamp on row {}", i + 2))?
+            * scale;
         if !t.is_finite() || result.last().is_some_and(|s: &Input| s.t > t) {
             return Err(format!("Check timestamp on row {}", i + 2));
         }
         result.push(Input {
             t,
-            rpm: value(channels[0])?,
-            speed: value(channels[1])?,
+            rpm: value(channels[0], "Engine speed"),
+            speed: value(channels[1], "Vehicle speed"),
             speed_unit: speed_units,
-            throttle: value(channels[2])?,
+            throttle: value(channels[2], "Throttle"),
         });
     }
-    Ok(result)
+    Ok((result, readings.warning()))
 }
 
 impl Run {
@@ -229,6 +237,7 @@ impl Run {
         }
         Ok(Self {
             units,
+            csv_warning: None,
             order: order.parse().map_err(|_| "Check smoothing order.")?,
             points,
             max_power: (number(power)?, number(p_rpm)?),

@@ -1,11 +1,11 @@
 <script lang="ts">
   import {transferVolts} from "./analysis";
   import {scaleLabels} from "./numeric";
-  let {values,name,other,label="Reference",at=0,select,volts=transferVolts,otherVolts,unit="kg/hr"}:{
-    values:number[];name:string;other?:number[];label?:string;at?:number;select?:(i:number)=>void;volts?:number[];otherVolts?:number[];unit?:string;
+  let {values,name,other,requested,limited,label="Reference",at=0,select,volts=transferVolts,otherVolts,unit="kg/hr"}:{
+    values:number[];name:string;other?:number[];requested?:number[];limited?:ReadonlyMap<number,unknown>;label?:string;at?:number;select?:(i:number)=>void;volts?:number[];otherVolts?:number[];unit?:string;
   }=$props();
   let hover=$state<number>();
-  const all=$derived(other?values.concat(other):values);
+  const all=$derived(values.concat(other??[],requested??[]));
   const high=$derived(Math.max(...all)), low=$derived(Math.min(0,...all));
   let width=$state(0),height=$state(0);
   const reference=$derived(otherVolts?.length===other?.length && otherVolts?otherVolts:volts);
@@ -17,6 +17,7 @@
   const limits=$derived(scaleLabels([high,low],7));
   const readings=$derived(scaleLabels([values[index],...(other?[other[index]]:[])],7));
   const fmt=(n:number)=>Number(n.toPrecision(12));
+  const flow=(n:number)=>Number(n.toFixed(4));
   function nearest(e:PointerEvent){
     const rect=(e.currentTarget as SVGSVGElement).getBoundingClientRect();
     const px=e.clientX-rect.left;
@@ -28,8 +29,9 @@
 
 <figure aria-label="Transfer curves">
   <figcaption class="copyable">
-    <strong title={String(values[index])}>{name} · {readings[0]} {unit}</strong>
-    {#if other}<span title={String(other[index])}>{label} · {readings[1]} {unit}{#if reference[index]===volts[index]} · Δ {fmt(values[index]-other[index])}{:else} at {fmt(reference[index])} V{/if}</span>{/if}
+    <strong title={String(values[index])}>{name} · {requested?flow(values[index]):readings[0]} {unit}</strong>
+    {#if requested}<span class="calculated" title={String(requested[index])}>Calculated · {flow(requested[index])} {unit}</span>{/if}
+    {#if other}<span class:reference={!!requested} title={String(other[index])}>{label} · {requested?flow(other[index]):readings[1]} {unit}{#if reference[index]===volts[index]} · Δ {requested?flow(values[index]-other[index]):fmt(values[index]-other[index])}{:else} at {fmt(reference[index])} V{/if}</span>{/if}
   </figcaption>
   <div class="ticks"><span>{limits[0]}</span><span>{high===low?"":limits[1]}</span></div>
   <svg bind:clientWidth={width} bind:clientHeight={height} role="img" aria-label="Flow versus voltage"
@@ -38,8 +40,16 @@
       <path d={"M8 "+(8+(height-16)*f)+"H"+(width-8)+" M"+(8+(width-16)*f)+" 8V"+(height-8)} stroke="var(--line)" opacity=".7"/>
     {/each}
     <path d={volts.map((_,i)=>"M"+x(i)+" "+(height-6)+"v5").join("")} stroke="var(--dim)" opacity=".65"/>
+    {#if requested}
+      {#each requested as _,i}
+        {#if limited?.has(i)}
+          <rect x={i?(x(i-1)+x(i))/2:x(i)} y="8" width={((i===values.length-1?x(i):x(i+1))-(i?x(i-1):x(i)))/2} height={Math.max(0,height-16)} shape-rendering="crispEdges" fill="var(--warn)" opacity=".14"/>
+        {/if}
+      {/each}
+      <polyline class="requested" points={points(requested)} fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="5 4"/>
+    {/if}
     <polyline points={points(values)} fill="none" stroke="var(--chart)" stroke-width="2"/>
-    {#if other}<polyline points={points(other,reference)} fill="none" stroke="var(--warn)" stroke-width="1.75" stroke-dasharray="5 4"/>{/if}
+    {#if other}<polyline points={points(other,reference)} fill="none" stroke={requested?"var(--dim)":"var(--warn)"} stroke-width="1.75" stroke-dasharray={requested?"2 4":"5 4"}/>{/if}
     <line x1={x(index)} x2={x(index)} y1="0" y2={height} stroke="var(--dim)"/>
     <circle cx={x(index)} cy={y(values[index])} r="4" fill="var(--accent)" stroke="var(--text)"/>
   </svg>
@@ -61,6 +71,9 @@
   figcaption,.axis,.ticks{display:flex;justify-content:space-between;color:var(--dim)}
   figcaption{grid-column:span 2;gap:var(--space-3);white-space:nowrap;overflow:auto;scrollbar-width:thin;color:var(--warn)}
   strong{color:var(--chart)}
+  figcaption:has(.calculated){flex-wrap:wrap;gap:4px 10px}
+  .reference{color:var(--dim)}
+  .calculated:before{content:"";display:inline-block;border-top:2px dashed currentColor;width:1.5em;margin:0 .5em .25em 0}
   .axis{grid-column:2;gap:var(--space-2);white-space:nowrap;overflow:auto;scrollbar-width:thin}
   .sample{grid-column:1/-1;display:flex;gap:var(--space-2);align-items:center;margin:0;white-space:nowrap;color:var(--text)}
   .sample span{min-width:19ch}

@@ -270,7 +270,12 @@ pub(super) fn propose(doc: &Document, request: &MafRequest, p: &mut Preview) -> 
     if p.source.len() != 256 {
         return Err("MAF Scaling requires 256 editable cells.".into());
     }
-    check_mode(doc, &mut p.warnings)?;
+    let mode = maf_mode(doc)?;
+    if mode.mismatch {
+        p.blocked = Some(mode.status);
+    } else if mode.warning {
+        p.warnings.push(mode.status);
+    }
     p.volts = destination_volts(doc)?.unwrap_or_else(canonical_volts);
     let mut r = request.clone();
     if r.source.is_empty() {
@@ -297,6 +302,7 @@ pub(super) fn propose(doc: &Document, request: &MafRequest, p: &mut Preview) -> 
         p.warnings.push("Source contains local decreases.".into());
     }
     p.values = scale_maf(&r, &p.volts)?;
+    p.calculated.clone_from(&p.values);
     if r.floor {
         p.marked = p
             .values

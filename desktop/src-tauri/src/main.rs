@@ -7,6 +7,7 @@ mod preferences;
 use preferences::{Settings, Store};
 use std::collections::VecDeque;
 mod session;
+mod updates;
 
 use rfd::AsyncFileDialog;
 use session::{Action, Draft, Review, Session, View, WindowTable, imports};
@@ -788,10 +789,10 @@ fn correction_report(
         .lock()
         .map_err(|_| "Logger unavailable.")?
         .update(logger::Action::Status)?;
-    if !view.connected || view.playing || !view.error.is_empty() {
+    let fixed = view.total.is_some() && source.interval.is_some();
+    if !view.connected || (view.playing && !fixed) || !view.error.is_empty() {
         return Err("Pause the logger before analyzing samples.".into());
     }
-    let fixed = view.total.is_some() && source.interval.is_some();
     if view.session != source.session
         || (!fixed && view.count != source.count)
         || source
@@ -1019,12 +1020,91 @@ fn recording_active(replay: State<Mutex<logger::Replay>>) -> Result<bool, String
         .recording()
 }
 
+fn idle_for_update(replay: &mut logger::Replay) -> Result<(), String> {
+    let view = replay.update(logger::Action::Status)?;
+    if view.recording || view.armed {
+        return Err("Stop file logging and disarm the recording trigger in Logger.".into());
+    }
+    if view.capture.is_some() {
+        return Err("Finish or cancel the Dyno or elapsed-time capture in Logger.".into());
+    }
+    if view.recording_error.is_some() {
+        return Err(
+            "Review the recording error in Logger and close the log before installing.".into(),
+        );
+    }
+    if view.connecting || view.port.is_some() && view.connected {
+        return Err("Disconnect the live adapter in Logger before installing.".into());
+    }
+    if view.playing {
+        return Err("Pause playback in Logger before installing.".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn update_guard_requires_idle_logger() {
+    use logger::Action;
+    let dir = tempfile::tempdir().unwrap();
+    let mut replay = logger::Replay::idle(dir.path().into());
+    idle_for_update(&mut replay).unwrap();
+    replay.update(Action::Demo).unwrap();
+    replay.update(Action::Play { speed: 1. }).unwrap();
+    assert!(idle_for_update(&mut replay).unwrap_err().contains("Pause"));
+    replay.update(Action::Pause).unwrap();
+    idle_for_update(&mut replay).unwrap();
+    replay
+        .set_log_directory(Some(dir.path().join("logs")))
+        .unwrap();
+    replay
+        .update(Action::Record {
+            name: "test".into(),
+            absolute: false,
+            trigger: None,
+            below: false,
+            threshold: 0.,
+        })
+        .unwrap();
+    assert!(
+        idle_for_update(&mut replay)
+            .unwrap_err()
+            .contains("logging")
+    );
+    replay.disconnect().unwrap();
+}
+
 #[tauri::command]
-async fn finish(app: tauri::AppHandle) -> Result<(), String> {
-    app.state::<Mutex<logger::Replay>>()
-        .lock()
-        .map_err(|_| "Replay unavailable.")?
-        .disconnect()?;
+fn update_idle(replay: State<Mutex<logger::Replay>>) -> Result<(), String> {
+    idle_for_update(&mut *replay.lock().map_err(|_| "Logger unavailable.")?)
+}
+
+#[tauri::command]
+async fn finish(app: tauri::AppHandle, install: Option<bool>) -> Result<(), String> {
+    let updater = app.state::<updates::Service>();
+    let installing = install == Some(true);
+    if installing {
+        updater.prepare_launch()?;
+    }
+    let close = || -> Result<(), String> {
+        if installing {
+            app.state::<Mutex<Session>>()
+                .lock()
+                .map_err(|_| "Editor unavailable.")?
+                .ensure_saved_for_install()?;
+        }
+        let state = app.state::<Mutex<logger::Replay>>();
+        let mut replay = state.lock().map_err(|_| "Replay unavailable.")?;
+        if installing {
+            idle_for_update(&mut replay)?;
+        }
+        replay.disconnect()
+    };
+    if let Err(e) = close() {
+        if installing {
+            updater.abort_launch();
+        }
+        return Err(e);
+    }
     // Store logical dimensions only. A maximized or minimized frame is not a preferred size.
     if let Some(main) = app.get_webview_window("main")
         && matches!(main.is_maximized(), Ok(false))
@@ -1039,7 +1119,12 @@ async fn finish(app: tauri::AppHandle) -> Result<(), String> {
     }
     for label in ["logger", "main"] {
         if let Some(window) = app.get_webview_window(label) {
-            window.destroy().map_err(|e| e.to_string())?;
+            if let Err(error) = window.destroy() {
+                if installing {
+                    updater.abort_launch();
+                }
+                return Err(error.to_string());
+            }
         }
     }
     Ok(())
@@ -1152,7 +1237,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     replay.set_log_directory(log_dir)?;
     let (w, h) = settings.window_size();
+    let updater = updates::Service::new(&config_dir);
+    updater.check_startup()?;
     let app = tauri::Builder::default()
+        .manage(updater.clone())
+        .manage(Mutex::new(session::raw_compare::Files::default()))
         .manage(Mutex::new(session))
         .manage(Mutex::new(queue))
         .manage(Mutex::new(settings))
@@ -1168,6 +1257,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             close_rom,
             window_table,
             compare_images,
+            session::raw_compare::open_raw_compare,
+            session::raw_compare::diff_raw_bytes,
+            session::raw_compare::close_raw_compare,
+            preferences::update_preferences,
+            update_idle,
+            updates::update_status,
+            updates::check_updates,
+            updates::download_update,
+            updates::cancel_update,
+            updates::show_update,
+            updates::open_releases,
             diff_bytes,
             reload_image,
             apply,
@@ -1274,8 +1374,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     for _ in 0..80 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         if std::fs::remove_dir_all(dir.path()).is_ok() {
-            return Ok(());
+            return Ok(updater.launch_pending()?);
         }
     }
-    Ok(dir.close()?)
+    let cleanup = dir.close();
+    updater.launch_pending()?;
+    Ok(cleanup?)
 }

@@ -14,7 +14,7 @@ export type View = {
   session:number;elapsed_ms:number;
   capture:CaptureStatus|null; capture_csv?:string;
   port: string | null; connecting: boolean; stale: boolean; rate_hz: number | null;
-  source: string; ecu: string; connected: boolean; playing: boolean; ended: boolean;
+  source: string; csv_warning:string|null; ecu: string; connected: boolean; playing: boolean; ended: boolean;
   mode: "auto" | "batch" | "memory"; polling: string;
   rows: Row[]; entries: Entry[]; samples: Sample[]; retained: number; count: number; total: number | null;
   graph_origin: number | null;
@@ -169,7 +169,7 @@ export type AnalysisSource={session:number;count:number;interval?:Interval};
 export type CorrectionMessage={kind:"maf"|"injector";source:AnalysisSource;request:object};
 export type AnalysisTarget="Dyno"|"AFR"|"MAF"|"Injector";
 export type AnalysisSelection={interval:Interval;fromMs:number;toMs:number;source:string};
-export type Overview={samples:Sample[];units:[string,string][];count:number;origin:number};
+export type Overview={samples:Sample[];units:[string,string][];count:number;origin:number;csv_warning:string|null};
 export function sampleAxis(samples:Sample[],comparison?:Overview) {
   const tied=(rows:Sample[])=>rows.length>1 && rows[0].timestamp_ms===rows.at(-1)!.timestamp_ms;
   return tied(samples) || !!comparison && tied(comparison.samples);

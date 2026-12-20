@@ -1,6 +1,6 @@
 # BimmerStein Tuning Suite · Rust Preview
 
-This guide covers [Rust Preview 0.2.0 Beta 1 for Windows](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.1). All new development is in Rust. The Python edition is deprecated.
+This guide covers Rust Preview 0.2.0 Beta 2 for Windows. All new development is in Rust. The Python edition is deprecated.
 
 **Moving from Python?** Install Rust in a separate folder. You can keep both editions installed. Rust uses its own settings, does not import Python settings automatically and cannot load Python plugins. Add your XML or XDF files in **Definition Manager** before opening a ROM.
 
@@ -16,6 +16,8 @@ Open **Help → User Manual** for a searchable, offline copy of this guide. Jump
 2. Press **Ctrl+O**. On first use, add your XML or XDF files in **Definition Manager**. Drag to reorder, or use **Move up** and **Move down**. The highest priority file goes first. Check the file status and choose **OK**.
 3. Choose one or more images (`.bin`, `.hex` or `.rom`). Subsequent opens use the saved library. When more than one XDF matches or no definition matches, review the choices. Select a definition only if you know it applies to that ROM. For a one-time choice, use **File → Open with options…** to select a specific definition and image. XML can take an explicit **XML ID** and **Frame size in bytes**.
 4. Review **File → Definitions and ROM properties…** for identity, checksum status and warnings. Check whether the definition was matched automatically, selected from the library or specified directly. Confirm family, software version, dimensions and units. Size alone cannot identify a calibration. Generic XDFs may lack an identity check.
+
+**Read-only inspection** opens a matching XML definition that declares an unsupported checksum method. The editor checks the identifier, size and table addresses, then locks every table and disables Save, Save As and Save Copy As. Check the method in ROM properties. To edit with a supported definition, close and reopen the image. A forced match cannot enable this inspection mode. A conflicting known checksum family still prevents opening.
 
 **MS43** requires a matching 512 KiB full BIN to export a 64 KiB partial. Choose it on open or through **File → Select checksum reference…**. Use a full read from the same program revision. Matching identifiers alone cannot prove the programs are identical. The reference stays unchanged.
 
@@ -104,14 +106,16 @@ Use **+ Original** for a reference overlay or **Δ Original** for differences ag
 - **Ctrl+S writes the selected ROM in place**, including a valid pending edit. **Ctrl+Shift+S** opens Save As. Choose a new or existing file. The selected destination becomes the current ROM. Another open ROM and the full checksum reference cannot be used as destinations.
 - A valid draft on the selected ROM is committed before the file picker or write. Canceling or encountering a write error leaves the change in memory. Retry Save or use **Ctrl+Z** to undo the edit. An invalid draft remains in the field for correction.
 - **Checksum pending** means the current edits have yet to be checked. The editor finalizes supported checksums when you save. A checksum mismatch can therefore change bytes outside the edited table. **No checksum method** means the copy has no checksum verification. Check the result independently.
-- **Save Copy As…** writes a separate copy and reports its checksum status. Your original path and unsaved state stay in place. **Save All** writes modified ROMs in sequence. If a write fails, check the number saved and the file where saving stopped. The rest keep their edits. A draft on an unchecked ROM stays separate when you retry or save a copy of the failed ROM. Inspection references are temporary and cannot be saved.
+- **Save Copy As…** writes a separate copy and reports its checksum status. Your original path and unsaved state stay in place. **Save All** writes modified ROMs in sequence. If a write fails and there are more files, choose **Stop saving** or **Skip and continue**. A skipped file stays open with its unsaved edits. Check the counts when saving finishes. Closing or installing an update waits until you resolve those files. A draft on an unchecked ROM stays separate when you retry or save a copy of the failed ROM. Inspection references are temporary and cannot be saved.
 - Click the checksum status to inspect regional details. Save, Save All and save-on-close recheck each destination. If a file changed on disk, use **Save Copy As…** to keep both versions, **F5** to reload or **Save As…** to confirm a replacement.
 - **F5** rereads the selected BIN and definitions. Explicit opens keep their definition and frame choice. A successful reload clears that ROM’s history, reopens compatible windows and reports incompatible ones. Choose **Keep editing** or **Discard and reload** when prompted. Canceling a definition choice keeps the open ROM intact.
 - **Ctrl+W** closes the selected ROM. **Ctrl+Q** exits. Review all modified documents and check the ones to save. **Save selected and close** discards unchecked changes. **Discard and close** discards all unsaved changes. Choose **Keep editing** to go back. Check for local Studio changes and an active recording before closing. Retain your own backups for recovery.
 
 ## Compare and preview
 
-**Compare → Compare BINs…** opens a searchable comparison of the current ROMs, including unsaved edits. Choose two different BINs and press **Compare**. A warning appears if you select the same BIN twice. Use **Differences** for changed parameters, **One side** for missing names on either side or **Parameters** to include matching values and breakpoints. **Bytes** pages through differences by file offset. Files with different layouts can contain equal tables.
+Open **Compare → Compare BINs…**. Choose **Compare files…** to compare two BINs on disk without definitions or open ROMs. Pick the left file, then the right file. The read-only snapshots stay outside the ROM tree. Select both files again to see subsequent disk changes. A dash means a byte exists on only one side.
+
+With two or more ROMs open, the dialog starts with the current ROMs, including unsaved edits. Use **Open ROMs** to return from a disk comparison. Choose the two ROMs and press **Compare**. A warning appears if you select the same BIN twice. Use **Differences** for changed parameters, **One side** for missing names on either side or **Parameters** to include matching values and breakpoints. **Bytes** pages through differences by file offset. Files with different layouts can contain equal tables.
 
 In **Bytes**, right-click a value or press **Shift+F10** on a focused cell. **Copy cell** copies the displayed text. **Copy row** includes the file offset and both byte values. **Copy page** includes column headings and only the current page. Rows use tabs between columns.
 
@@ -125,13 +129,15 @@ For a side-by-side comparison, open corresponding tables in two ROMs. Activate t
 
 Under **Show**, choose the source value, **Difference** (current minus source), or **Percent** (100 × difference ÷ absolute source). **From zero** indicates a nonzero change with no percentage baseline.
 
-To copy values, activate the destination and choose **Edit → Import into active table…**. Choose another open ROM or **Open donor BIN…**. If several XDFs match, check the full paths and confirm the definition for the donor. A browsed donor stays outside the ROM tree. Filter by calibration name or category.
+To copy values, activate the destination and choose **Edit → Import into active table…**. Choose another open ROM or **Open donor BIN…**. If several XDFs match, check the full paths and confirm the definition for the donor. If there is no automatic match, a generic XDF that fits the file can be selected explicitly. Verify that it describes the donor calibration. A browsed donor stays outside the ROM tree. Filter by calibration name or category.
 
 Review **Donor**, **Current**, **Result** and **Difference**. To restrict an import to a region, select the cells in the destination first and enable **Selected cells only**. Check any axis changes separately. Each tab keeps its own zoom. Choose **Fit** to size the table to the available space or click the percentage to return to 100%. If **Fit · scroll** appears, scroll inside the preview.
 
-**Exact breakpoints** requires equivalent grids. **Values + axes** copies breakpoints and repeats edges where needed. **Keep current axes (resample)** interpolates at destination breakpoints. Check the direction, rounding and shared fields before importing. **Ctrl+Z** undoes the import together.
+**Exact breakpoints** requires equivalent grids. **Values + axes** copies breakpoints and repeats edges where needed. **Keep current axes (resample)** interpolates at destination breakpoints and accepts larger donors with compatible numeric axes. Equivalent spellings such as kg/h and kg/hr match. Different scales such as kg/h and g/s require conversion before import.
 
-On **Result** and **Difference**, a diamond marks a value held at the donor boundary. This includes held values that already match the destination. Tab to the first diamond, then use the arrow keys to inspect the donor limit for each marked cell.
+On **Result** and **Difference**, a diamond marks a value held at the donor boundary. An exclamation mark indicates a data value limited to the destination’s storage range. Both marks include cells that already match the stored result. Tab to the first marked cell, then use the arrow keys to inspect each one. The arrows beside the limit count jump between limited cells and show the requested and stored values.
+
+Check the direction, rounding, limits and shared fields before choosing **Import** or **Import with limits**. Breakpoints outside the destination’s storage range still prevent copying axes. **Ctrl+Z** undoes the import together.
 
 Right-click a cell or use the table's **Edit** menu for editing and clipboard commands. Wide tables show action buttons. **Shift+I** interpolates a rectangle. A filled rectangle also works when selected with Ctrl+click. Gaps exclude rectangle-only operations.
 
@@ -142,6 +148,8 @@ Open a table and press **Ctrl+Shift+M**. Map Studio starts with a working copy o
 1. Choose **Edit cells**, **Resample axes** or, for an eligible 256-value table, **MAF scaling**. Double-click a cell to edit it. To change a block, drag to select it and choose **Set value…** or **Adjust**.
 2. Choose **Preview**. Select a cell in **Result** to compare its original, source and proposed values. **View differences** shows the changes across the map. **Back to result** returns to the editable preview.
 3. Choose **Apply to table** to update the editor. Save the ROM separately. If you are comparing layers, Apply always uses Result.
+
+When data exceeds the range of a table, Studio shows the closest value it can store. Select the **limited** count to visit each affected cell. Check **Requested** against **Stored** and review the highlighted cells before applying. Ordinary rounding has its own count. Invalid numbers and invalid axis changes still need correction. Use **Ctrl+Z** in the editor to undo an applied result as one change.
 
 Right-click a cell or press **Shift+F10** on the focused cell. Inside a selection, the menu works on that selection. Outside it, **Copy cell** copies just the clicked value. Opening the menu or pressing **Esc** preserves your selection. On editable layers, **Adjust** opens the arithmetic commands. **Undo** and **Redo** use the active layer’s history.
 
@@ -181,6 +189,8 @@ In the grid and resampling tasks, **Ctrl+S** saves the editor ROM. Choose **Appl
 
 ### Manage MAF transfers
 
+**Open catalog…** and **Import…** both show **Review transfer import** before merging a v1 JSON file. Check the valid, invalid and duplicate counts. The first valid entry for each ID wins. Skipped rows show the reason. Existing IDs stay unchanged unless you select **Replace**. **Import** updates the working list. **Cancel** keeps the previous list. Save in the transfer manager to keep the new catalog in your profile.
+
 Right-click the grid in **MAF scaling** and choose **Manage transfers…** to open the catalog. In the transfer manager, right-click or press **Shift+F10** to edit, copy, paste or undo changes to the current transfer. **Save** stores catalog changes separately from the BIN.
 
 **MAF scaling → Transfer source** and **File → MAF Transfer Functions…** use the same catalog. Opening it leaves your profile unchanged. A saved catalog takes priority, even if you saved an empty list.
@@ -195,12 +205,14 @@ In **MAF scaling**, confirm the destination and operating mode. Pasted flows and
 
 Compare **Transfer curve**, **256 × 1** and **16 × 16** at the same point. In the curve, Tab to the sample slider. Use the arrow keys to move one point or **Home** and **End** to reach the endpoints. Returning from Curve restores the previous grid zoom. Preview again after a catalog change. Check the table and file beside **Result** before applying, then inspect the result and save the ROM separately.
 
+If scaled airflow exceeds the table maximum, the preview shows the first affected voltage, the peak request and the stored limit. Choose **Compare curves** to see the calculated curve, the stored curve and your reference. The shaded region marks limited points. The flattened part cannot represent any further increase in airflow. You can apply the limited table or revise the housing diameter, sensor, series resistance or mode and preview again. A confirmed mismatch between a mode switch and its table permits inspection only.
+
 ## Connect, replay and record
 
 Open **Logger** with **Ctrl+L**. Logger starts disconnected. Choose a source in the top bar.
 
 - **Connect…** opens the adapter settings. **COM serial** and **FTDI D2XX** are physical choices. **Scan** requests discovery for the selected adapter. Actual devices and timing still need qualification. For an offline connection, choose **Simulation**, supply the logger XML and replies JSON and choose **Connect**. **Cancel** stops a pending connection.
-- **Open log…** loads a recorded CSV. Use one named time column, such as `Time (ms)` or `Time (s)`. It can follow an index column. Plain `Time` means milliseconds.
+- **Open log…** loads a recorded CSV. Use one named time column, such as `Time (ms)` or `Time (s)`. It can follow an index column. Plain `Time` means milliseconds. Logger leaves invalid readings blank, keeps the other channels and reports the count and first affected row and channel. Check gaps before analyzing the recording. Duplicate channel IDs, invalid or decreasing timestamps and extra columns still prevent import.
 - **More sources → Demo data** provides six simulated channels without a vehicle. **End demo** clears the readings and returns to source selection. Closing the Logger window also ends the demo.
 - **More sources → Replay diagnostic session…** loads a DS2 logger definition XML and a scripted response JSON. Select both files together.
 
@@ -273,11 +285,24 @@ File logging runs independently. Use the recording bar to keep a CSV. An in-memo
 
 In **Review**, set the interval and choose **Analyze selection…**. Check the inclusive rows, timestamps and channel units. Choose **Dyno + ET**, **AFR**, **MAF** or **Injector**. A file interval can include channels hidden from the graph. For a snapshot, pause acquisition while the desired samples are still in the recent 200. Reopen a saved CSV for an earlier interval. Switching tabs retains the analysis fields. A playback step leaves a fixed CSV range valid. Replacing the recording or changing the selected channel units requires a new review. Toggling visibility and resetting extrema keep the interval. CSV export covers the loaded rows, including those between overview points.
 
-- **Dyno** also accepts a separate CSV or **Use recent samples**. The folder button beside **Vehicle profile** opens a car XML file. Check the vehicle, gear, environment and RPM range for a single-gear pull. Start at order 9. High orders can distort peaks on short pulls. Inspect peak labels and the cursor. Use **Runs** to open or save a run. Under **Reference**, choose **Set as reference** for the displayed result or **Load reference…** for a saved run. Compare at common RPM. The temporary run remains available when you reopen Logger. Export it before closing the editor. Recalculate after changing an input. Check the source after recalculation errors because the previous successful result remains visible.
+- **Dyno** also accepts a separate CSV or **Use recent samples**. For a separate CSV, Power checks RPM and throttle readings. Elapsed time checks speed. Both require valid timestamps and flag malformed readings in the channels they use. The folder button beside **Vehicle profile** opens a car XML file. Check the vehicle, gear, environment and RPM range for a single-gear pull. Choose smoothing order 1–19 and start at 9. A pull requires more samples than the order. Low orders can flatten peaks and high orders can distort them on short pulls. Inspect peak labels and the cursor. Use **Runs** to open or save a run. Under **Reference**, choose **Set as reference** for the displayed result or **Load reference…** for a saved run. Compare at common RPM. The temporary run remains available when you reopen Logger. Export it before closing the editor. Recalculate after changing an input. Check the source after recalculation errors because the previous successful result remains visible.
 - **Elapsed time** uses vehicle speed and recorded timestamps. Check speed units and the start condition. Timings use recorded samples. A rolling start or an incomplete interval cannot establish a complete standing-start time. A speed column in m/s is converted to km/h. Choose mph or km/h only if the speed unit is missing.
 - **AFR** pairs wideband and target measurements from each sample. Review coverage, the error distribution and the direction of measured minus target.
-- For **MAF** or **Injector**, pause playback and check the channel assignments, units, filters and fit. For MAF, choose different channels for Learning and Correction so the same trim is counted once. Review accepted and rejected counts, reasons and extrapolation. Open the intended destination table. **Review in editor** recalculates the proposal. Wait for the editor to acknowledge the review. Check the ROM, revision, table and extrapolated cells before **Apply correction**. If the recording or document changes, review again.
+- **MAF** and **Injector** can analyze a fixed CSV selection while playback continues. Pause for recent samples or a live interval. Check channel IDs, units and **Sample filters**. Turn off individual optional filters only when you intend to admit samples without those checks. The review lists disabled filters. Both analyses still require closed-loop data. MAF requires voltage and distinct Learning and Correction channels. Injector requires pulse width and load. Review the fit, sample counts, rejection reasons and extrapolation.
+- Open the intended destination table and choose **Review in editor**. For an unrecognized table name, choose its role for this review and select **Preview for this role**. Confirm the units and destination. Custom MAF scaling requires an ordered voltage axis, injector flow requires a single value in cc/min and latency requires a table in ms. The choice applies only to this review.
+- Confirm the ROM, revision and table. Compare **Requested** with **Stored** for limited cells, including cells already at the limit. Extrapolation appears separately. Limited injector values require explicit acceptance. **Apply correction** writes the reviewed values to the open document. If the recording or document changes, review again.
 - **Ctrl+Z** in the destination table undoes the correction. Applying it twice can compound scaling or add latency again. Each ROM keeps a reminder for each correction type. **Reset** starts a fresh analysis of that kind. Save and reopen the ROM to verify the changes on disk.
+
+## Software updates
+
+Open **Help → Software updates…** or use **Software updates…** in Settings. In builds with an update feed, automatic checks are on by default. The editor checks at startup when due and once a day while idle. Choose **Check for updates** to check now, including when scheduled checks are off. Editing works offline.
+
+- Select **Update available** in the menu bar to read what changed. You can close the dialog and return later. **Download updates automatically** is off by default. Enabling downloads never authorizes installation.
+- Choose **Download update**. The editor checks the signed release details and verifies the downloaded file. If interrupted, retry from this dialog.
+- **Setup installations** — Export temporary work, stop recording, disarm triggers, finish captures, disconnect live adapters and pause playback. Open updates from Help. Choose **Install update…**, then **Close and install**. Save any remaining ROM edits or keep editing. Setup starts only after the editor and Logger close.
+- **Portable copies** — Choose **Open download folder** and extract the verified ZIP into a fresh folder. Keep the previous folder and a backup of your settings.
+
+Beta 1 users need one manual upgrade to a version with update support. Builds without a configured feed offer **View releases**.
 
 ## Command line
 

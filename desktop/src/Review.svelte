@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {popoverTag} from "./popovers";
   import {invoke} from "@tauri-apps/api/core";
   import {tick} from "svelte";
   import {graphSamples,series,reading,sampleAxis,type View,type Gauge,type PlotOptions,type PlotRanges,
@@ -249,6 +250,7 @@
         <span>Dashed · {file} · {!samples.length?"reference only":byIndex?"aligned by sample number":"aligned by elapsed time"} · {comparison.units.filter(([id,units])=>channels.some(c=>c.id===id&&c.units===units)).length} matching channels</span>
         <button onclick={()=>{comparison=undefined;changeMode("Grouped");}}>Remove comparison</button>
       </div>
+      {#if comparison.csv_warning}<small class="csv-warning" role="status">Comparison · {comparison.csv_warning}</small>{/if}
     {/if}
     {#if busy}<small role="status">Loading recording…</small>
     {:else if pendingSelection}<small role="status">Resume graph to show the new channels or units.</small>{/if}
@@ -307,7 +309,7 @@
           <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </button>
-      <div id="graph-export" popover="auto" role="group" aria-label="Export graph and data">
+      <svelte:element this={popoverTag} id="graph-export" popover="auto" role="group" aria-label="Export graph and data">
         <small>Displayed graph</small>
         <button popovertarget="graph-export" popovertargetaction="hide" disabled={!plotted} onclick={()=>save("SVG",true)}>
           <i aria-hidden="true" style="--icon:url(/icons/copy.svg)"></i>Copy SVG
@@ -319,7 +321,7 @@
             <i aria-hidden="true" class="save"></i>Save {kind}
           </button>
         {/each}
-      </div>
+      </svelte:element>
     </div>
     {#if statsOpen&&!stats&&!failure}<small role="status">Calculating statistics…</small>{/if}
     {#if statsOpen&&stats&&samples.length}
@@ -364,6 +366,7 @@
 {/if}
 
 <style>
+  small.csv-warning{color:var(--warn);overflow-wrap:anywhere}
   .waiting{display:grid;flex:1;align-content:center;justify-items:center;text-align:center;padding:var(--space-4);gap:var(--space-2);color:var(--dim)}
   .waiting strong{font-size:1.15em;color:var(--text)}
   button,select,input{min-height:var(--control-sm)}
@@ -409,8 +412,8 @@
   .exports>small{margin-left:auto;white-space:normal;text-align:right;font-variant-numeric:tabular-nums}
   .export{margin-left:auto;anchor-name:--review-export}
   .exports>small+.export{margin-left:0}
-  .exports:has(:popover-open) .export{border-color:var(--focus)}
-  #graph-export:popover-open{
+  .exports:has(:is(:popover-open,:global([open]))) .export{border-color:var(--focus)}
+  #graph-export:is(:popover-open,:global([open])){
     display:grid;position:fixed;position-anchor:--review-export;margin:0;
     inset:auto var(--space-4) var(--space-4) auto;
     right:anchor(right);bottom:calc(anchor(top) + var(--space-1));position-try-fallbacks:flip-block;

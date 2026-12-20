@@ -13,6 +13,7 @@ pub struct Interval {
 
 pub struct Recording {
     storage: Arc<Vec<Sample>>,
+    csv_warning: Option<String>,
     range: Range<usize>,
     first: usize,
     origin: f64,
@@ -29,6 +30,7 @@ pub struct Point {
 #[derive(Serialize)]
 pub struct Overview {
     pub samples: Vec<Point>,
+    pub csv_warning: Option<String>,
     pub units: Vec<(String, String)>,
     pub origin: f64,
     pub count: usize,
@@ -80,7 +82,7 @@ impl Replay {
                     .ok_or_else(|| format!("{id} or its units changed. Select the interval again."))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let (storage, range, origin) = if let Source::Csv(file) = &state.source {
+        let (storage, range, origin) = if let Source::Csv { samples: file, .. } = &state.source {
             if request.last >= file.len() {
                 return Err("Choose rows within the recording.".into());
             }
@@ -108,6 +110,8 @@ impl Replay {
         };
         Ok(Recording {
             storage,
+            // A selection belongs to the active logger, which displays the file-wide warning.
+            csv_warning: None,
             range,
             origin,
             first: request.first,
@@ -119,7 +123,14 @@ impl Replay {
 
 impl Recording {
     pub fn from_csv(csv: &str) -> Result<Self, String> {
-        let (Source::Csv(storage), channels) = Source::csv(csv)? else {
+        let (
+            Source::Csv {
+                samples: storage,
+                warning,
+            },
+            channels,
+        ) = Source::csv(csv)?
+        else {
             unreachable!()
         };
         let units = channels
@@ -129,6 +140,7 @@ impl Recording {
         let names = channels.into_iter().map(|c| c.name).collect();
         Ok(Self {
             first: 0,
+            csv_warning: warning,
             range: 0..storage.len(),
             origin: storage[0].timestamp_ms,
             storage,
@@ -220,6 +232,7 @@ impl Recording {
             .collect();
         Overview {
             samples,
+            csv_warning: self.csv_warning.clone(),
             units: self.units.clone(),
             origin: self.origin,
             count: rows.len(),

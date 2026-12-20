@@ -2,6 +2,7 @@
 export type Units = "Imperial" | "Metric";
 export type Point = [number,number,number];
 export type Run = {
+  csv_warning?:string|null;
   units:Units; order:number; max_power:[number,number]; max_torque:[number,number]; points:Point[];
 };
 

@@ -30,6 +30,19 @@
     maf_min:"MAF min", maf_max:"MAF max", mafv_min:"Voltage min · V", mafv_max:"Voltage max · V",
     ect_min:"Coolant min · °C", iat_max:"Intake max · °C", dmafv_dt_max:"Voltage rate · V/s", tip_in_max:"Throttle rate · %/s"
   };
+  const gates = {
+    afr:"AFR", rpm:"RPM", maf:"Airflow", iat:"Intake temperature", ect:"Coolant temperature",
+    throttle:"Throttle rate", voltage_rate:"Voltage rate"
+  };
+  type Gate = keyof typeof gates;
+  const switches = Object.keys(gates) as Gate[];
+  const control:Partial<Record<keyof typeof limits,Gate>> = {
+    afr_min:"afr",afr_max:"afr",rpm_min:"rpm",rpm_max:"rpm",maf_min:"maf",maf_max:"maf",
+    ect_min:"ect",iat_max:"iat",dmafv_dt_max:"voltage_rate",tip_in_max:"throttle"
+  };
+  const allOn={afr:true,rpm:true,maf:true,iat:true,ect:true,throttle:true,voltage_rate:true};
+  let enabled=$state({...allOn});
+  const skipped=$derived(switches.filter(key=>!enabled[key]));
 
   let order = $state(6), stoich = $state(14.7), density = $state(732);
   let channels = $state({...defaults});
@@ -52,18 +65,20 @@
   let result = $state.raw<Report>();
   const maf = $derived(kind === "maf");
   const roles = $derived((Object.keys(defaults) as (keyof typeof defaults)[]).filter(key =>
-    !(maf ? ["load","pulse_width"] : ["learning","correction"]).includes(key)));
+    !(maf ? ["load","pulse_width"] : ["learning","correction"]).includes(key)
+    && !(key in enabled && !enabled[key as Gate]) && (maf || key!=="maf_voltage" || enabled.voltage_rate)));
   const bounds = $derived((Object.keys(limits) as (keyof typeof limits)[]).filter(key=>maf || !key.startsWith("mafv_")));
   const available = $derived(new Set(selection?.interval.units.map(([id])=>id)??view.entries.map(e=>e.id)));
   const options = $derived(view.rows.filter(c=>!c.problem && available.has(c.id)));
   const missing = $derived(roles.filter(key=>(maf || key!=="maf_voltage") && !options.some(c=>c.id===channels[key])));
   const count=$derived(selection?selection.interval.last-selection.interval.first+1:view.samples.length);
   const duplicateTrim=$derived(maf && channels.learning===channels.correction);
-  const ready = $derived(view.connected && !view.playing && count > 0 && !missing.length && !duplicateTrim);
+  const moving=$derived(view.playing && !(selection && view.total!==null));
+  const ready = $derived(view.connected && !moving && count > 0 && !missing.length && !duplicateTrim);
   const report = $derived(captured?.session===view.session && clip===selection &&
     (clip || captured?.count===view.count && captured?.entries.every(e=>view.entries.some(v=>v.id===e.id && v.units===e.units))) ? result : undefined);
   const canReview = $derived(ready && report?.fit.length && !report.problem && !report.missing.length);
-  const request = $derived({kind,order,channels:{...channels},filters:{...filters},stoich_afr:stoich,fuel_density:density});
+  const request = $derived({kind,order,channels:{...channels},filters:{...filters},skip_filters:skipped,stoich_afr:stoich,fuel_density:density});
   let analyzed: {request:typeof request;source:AnalysisSource} | undefined;
 
   function clear() {
@@ -75,11 +90,13 @@
   function reset() {
     channels = {...defaults};
     filters = {...limits};
+    enabled={...allOn};
     order = 6; stoich = 14.7; density = 732;
     clear();
   }
 
   async function analyze() {
+    if(!ready || busy)return;
     clear();
     busy = true;
     captured = view;
@@ -142,10 +159,18 @@
         </div>
       </details>
       <details>
-        <summary>Sample filters</summary>
+        <summary>Sample filters{skipped.length?" · "+skipped.length+" off":""}</summary>
+        <div class="switches" role="group" aria-label="Enabled filters">
+          {#each switches as key}
+            <label><input type="checkbox" bind:checked={enabled[key]} />{gates[key]}</label>
+          {/each}
+        </div>
         <div class="fields">
           {#each bounds as key}
-            <label>{names[key]}<input required type="number" step="any" bind:value={filters[key]}/></label>
+            {@const gate=control[key]}
+            {#if !gate || enabled[gate]}
+              <label>{names[key]}<input required type="number" step="any" bind:value={filters[key]}/></label>
+            {/if}
           {/each}
         </div>
       </details>
@@ -163,12 +188,13 @@
       </div>
     </fieldset>
   </form>
+  {#if skipped.length}<p class="skipped" role="status">Filters off · {skipped.map(k=>gates[k]).join(", ")}. More samples may qualify.</p>{/if}
   {#if busy}<p role="status">Analyzing samples…</p>
   {:else if failure}<p class="failed" role="alert">{failure}</p>
   {:else if duplicateTrim}<p class="failed" role="alert">Choose different channels for Learning and Correction to avoid adding the same trim twice.</p>
   {:else if !view.connected || !count}<p>Capture or replay samples containing the required channels.</p>
-  {:else if view.playing}<p>Pause the logger to analyze these samples.</p>
-  {:else if missing.length}<p>Assign channels for {missing.map(key=>labels[key]).join(", ")}.</p>
+  {:else if moving}<p>Pause the logger to analyze these samples.</p>
+  {:else if missing.length}<p>Assign channels for {missing.map(key=>labels[key]).join(", ")}.{#if missing.some(k=>k in gates)} You can turn off optional checks under Sample filters.{/if}</p>
   {:else if report}
     <div class="actions result">
       <strong class="copyable">{report.accepted} accepted · {report.total-report.accepted} rejected</strong>
@@ -250,7 +276,10 @@
   }
   .fields label {display:grid;min-width:0;align-content:end;gap:var(--space-1)}
   .rejected {display:flex;flex-wrap:wrap;gap:var(--space-2)}
-  .rejected,.coverage b {color:var(--warn)}
+  .rejected,.coverage b,p.skipped[role=status] {color:var(--warn)}
+  .switches{display:flex;gap:var(--space-1) var(--space-3);flex-wrap:wrap;padding:var(--space-1) var(--space-2)}
+  .switches label{display:flex;align-items:center;gap:var(--space-1);min-height:var(--control-sm)}
+  .switches input[type=checkbox]{width:1em;min-height:0;height:1em;padding:0;margin:0}
   .coverage {color:var(--text)}
   fieldset .actions {flex-basis:100%}
   .actions {

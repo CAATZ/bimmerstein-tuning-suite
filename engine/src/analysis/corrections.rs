@@ -2,13 +2,49 @@
 use super::{Preview, Result, least_squares, maf};
 use crate::{Document, Field, Storage, logger::Sample};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Maf,
     Injector,
+}
+
+/// Only optional sample gates may be disabled. Fit inputs, closed loop and
+/// the MAF correction's voltage range are always required.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    Afr,
+    Rpm,
+    Maf,
+    Iat,
+    Ect,
+    Throttle,
+    VoltageRate,
+}
+
+impl Filter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Afr => "AFR",
+            Self::Rpm => "RPM",
+            Self::Maf => "Airflow",
+            Self::Iat => "Intake temperature",
+            Self::Ect => "Coolant temperature",
+            Self::Throttle => "Throttle rate",
+            Self::VoltageRate => "Voltage rate",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Destination {
+    Maf,
+    Flow,
+    Latency,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -52,6 +88,8 @@ pub struct Request {
     pub kind: Kind,
     pub channels: BTreeMap<String, String>,
     pub filters: Filters,
+    pub skip_filters: BTreeSet<Filter>,
+    pub destination: Option<Destination>,
     pub order: usize,
     pub stoich_afr: f64,
     pub fuel_density: f64,
@@ -62,6 +100,8 @@ impl Default for Request {
             kind: Kind::Maf,
             channels: BTreeMap::new(),
             filters: Filters::default(),
+            skip_filters: BTreeSet::new(),
+            destination: None,
             order: 6,
             stoich_afr: 14.7,
             fuel_density: 732.,
@@ -108,6 +148,9 @@ pub struct Report {
     pub points: Vec<(f64, f64)>,
     pub fit: Vec<(f64, f64)>,
     pub missing: Vec<String>,
+    pub skipped: Vec<&'static str>,
+    #[serde(skip)]
+    destination: Option<Destination>,
     pub problem: Option<String>,
     pub slope_cc_per_ms: Option<f64>,
     pub intercept_cc: Option<f64>,
@@ -119,21 +162,26 @@ pub struct Report {
 
 fn check(r: &Request) -> Result<()> {
     let f = &r.filters;
-    for (lo, hi) in [
-        (f.afr_min, f.afr_max),
-        (f.rpm_min, f.rpm_max),
-        (f.maf_min, f.maf_max),
-        (f.mafv_min, f.mafv_max),
+    let active = |k| !r.skip_filters.contains(&k);
+    if let Some(role) = r.destination
+        && (role == Destination::Maf) != (r.kind == Kind::Maf)
+    {
+        return Err("Choose a destination matching the analysis.".into());
+    }
+    for (enabled, lo, hi) in [
+        (active(Filter::Afr), f.afr_min, f.afr_max),
+        (active(Filter::Rpm), f.rpm_min, f.rpm_max),
+        (active(Filter::Maf), f.maf_min, f.maf_max),
+        (r.kind == Kind::Maf, f.mafv_min, f.mafv_max),
     ] {
-        if !lo.is_finite() || !hi.is_finite() || lo > hi {
+        if enabled && (!lo.is_finite() || !hi.is_finite() || lo > hi) {
             return Err("Check the minimum and maximum sample filters.".into());
         }
     }
-    if !f.ect_min.is_finite()
-        || !f.iat_max.is_finite()
-        || [f.tip_in_max, f.dmafv_dt_max]
-            .iter()
-            .any(|v| !v.is_finite() || *v < 0.)
+    if (active(Filter::Ect) && !f.ect_min.is_finite())
+        || (active(Filter::Iat) && !f.iat_max.is_finite())
+        || (active(Filter::Throttle) && (!f.tip_in_max.is_finite() || f.tip_in_max < 0.))
+        || (active(Filter::VoltageRate) && (!f.dmafv_dt_max.is_finite() || f.dmafv_dt_max < 0.))
     {
         return Err("Check temperature and rate limits.".into());
     }
@@ -195,10 +243,31 @@ pub fn calculate_with_units<'a, 'b>(
             _ => (1., 0.),
         }
     });
-    let required = |i: usize| if maf { i < 10 } else { !(7..10).contains(&i) };
+    let active = |k| !request.skip_filters.contains(&k);
+    // Keep aligned with CHANNELS. Injector voltage is optional even when
+    // filtering by voltage rate, which can only compare two present samples.
+    let required = [
+        active(Filter::Afr),
+        active(Filter::Rpm),
+        active(Filter::Maf),
+        active(Filter::Iat),
+        active(Filter::Ect),
+        true,
+        active(Filter::Throttle),
+        maf,
+        maf,
+        maf,
+        !maf,
+        !maf,
+    ];
+    let voltage_rate = active(Filter::VoltageRate);
     let mut seen = [false; 12];
     let mut prev: Option<(f64, Option<f64>, f64)> = None;
-    let mut report = Report::default();
+    let mut report = Report {
+        skipped: request.skip_filters.iter().map(|k| k.label()).collect(),
+        destination: request.destination,
+        ..Report::default()
+    };
     for sample in samples {
         report.total += 1;
         let mut reject = |reason| *report.rejected.entry(reason).or_default() += 1;
@@ -213,7 +282,7 @@ pub fn calculate_with_units<'a, 'b>(
         for (seen, value) in seen.iter_mut().zip(values) {
             *seen |= value.is_some();
         }
-        if !sample.timestamp_ms.is_finite() || (0..12).any(|i| required(i) && values[i].is_none()) {
+        if !sample.timestamp_ms.is_finite() || (0..12).any(|i| required[i] && values[i].is_none()) {
             reject("Missing reading");
             continue;
         }
@@ -237,10 +306,11 @@ pub fn calculate_with_units<'a, 'b>(
         if let Some((time, volts, position)) = old {
             let dt = (now - time) / 1000.;
             if dt > 0.
-                && ((throttle - position).abs() / dt > f.tip_in_max
-                    || volts
-                        .zip(values[7])
-                        .is_some_and(|(v, w)| (w - v).abs() / dt > f.dmafv_dt_max))
+                && ((required[6] && (throttle - position).abs() / dt > f.tip_in_max)
+                    || voltage_rate
+                        && volts
+                            .zip(values[7])
+                            .is_some_and(|(v, w)| (w - v).abs() / dt > f.dmafv_dt_max))
             {
                 reject("Rate of change");
                 continue;
@@ -249,10 +319,22 @@ pub fn calculate_with_units<'a, 'b>(
         // Count the first rejection only so totals reconcile.
         if let Some((_, reason)) = [
             (closed == 0., "Open loop"),
-            (!(f.afr_min..=f.afr_max).contains(&afr), "AFR"),
-            (!(f.rpm_min..=f.rpm_max).contains(&rpm), "RPM"),
-            (!(f.maf_min..=f.maf_max).contains(&air), "Airflow"),
-            (ect < f.ect_min || iat > f.iat_max, "Temperature"),
+            (
+                required[0] && !(f.afr_min..=f.afr_max).contains(&afr),
+                "AFR",
+            ),
+            (
+                required[1] && !(f.rpm_min..=f.rpm_max).contains(&rpm),
+                "RPM",
+            ),
+            (
+                required[2] && !(f.maf_min..=f.maf_max).contains(&air),
+                "Airflow",
+            ),
+            (
+                required[4] && ect < f.ect_min || required[3] && iat > f.iat_max,
+                "Temperature",
+            ),
             (
                 maf && !(f.mafv_min..=f.mafv_max).contains(&voltage),
                 "Voltage",
@@ -278,7 +360,7 @@ pub fn calculate_with_units<'a, 'b>(
         report.points.push(point);
     }
     for (i, &present) in seen.iter().enumerate() {
-        if required(i) && !present {
+        if required[i] && !present {
             report
                 .missing
                 .push(format!("{} ({})", CHANNELS[i].0, ids[i]));
@@ -437,12 +519,22 @@ fn fit_injector(report: &mut Report) -> Result<Model> {
 }
 
 fn voltage_axis(field: &Field) -> bool {
-    !matches!(field.storage, Storage::Labels(_) | Storage::Index)
-        && (field.name.to_ascii_lowercase().contains("volt")
-            || matches!(
-                field.unit.trim().to_ascii_lowercase().as_str(),
-                "v" | "volt" | "volts"
-            ))
+    if matches!(field.storage, Storage::Labels(_) | Storage::Index) {
+        return false;
+    }
+    match field.unit.trim().to_ascii_lowercase().as_str() {
+        "v" | "volt" | "volts" => true,
+        "" | "raw value" => field
+            .name
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|word| {
+                matches!(
+                    word.to_ascii_lowercase().as_str(),
+                    "v" | "volt" | "volts" | "voltage"
+                )
+            }),
+        _ => false,
+    }
 }
 
 fn voltages(doc: &Document, snapshot: &Preview) -> Result<Vec<f64>> {
@@ -476,15 +568,45 @@ fn voltages(doc: &Document, snapshot: &Preview) -> Result<Vec<f64>> {
         .collect())
 }
 
-/// Prepare only the currently selected, recognized destination. Use the ordinary reviewed
-/// preview, strict storage conversion, stale checks and single undo group to apply it.
+fn recognized_role(name: &str) -> Option<Destination> {
+    match name {
+        "MAF Sensor Scaling"
+        | "MAF Sensor Scaling (16x16)"
+        | "MAF"
+        | "MAF (1024 kg/hr Mode) (256x1)"
+        | "MAF (2048 kg/hr Mode) (EDIT)"
+        | "MAF · Folded"
+        | "MAF · Curve" => Some(Destination::Maf),
+        "Injector Flow Scaling" | "Injector Scaling" => Some(Destination::Flow),
+        "Fuel Injector - Dead Time / Latency" => Some(Destination::Latency),
+        _ => None,
+    }
+}
+
+/// A manual choice identifies this one table for this one review. It cannot
+/// override a recognized role, unit, voltage axis, mode, lock or revision.
 pub fn preview(doc: &Document, report: &Report) -> Result<Preview> {
     let target = &doc.table().values;
     let name = target.name.trim();
     let unit = target.unit.trim().to_ascii_lowercase();
-    let flow = matches!(report.model, Some(Model::Injector { .. }))
-        && matches!(name, "Injector Flow Scaling" | "Injector Scaling")
-        && unit == "cc/min";
+    let model = report
+        .model
+        .as_ref()
+        .ok_or("A valid fit is required before preview.")?;
+    let known = recognized_role(name);
+    let role = known.or(report.destination).ok_or(
+        "Unrecognized table name. Select the correct table or choose its role for this review.",
+    )?;
+    if (role == Destination::Maf) != matches!(model, Model::Maf { .. })
+        || report.destination.is_some_and(|d| d != role)
+    {
+        return Err("Select the destination table matching this correction.".into());
+    }
+    let custom = known.is_none();
+    let flow = role == Destination::Flow;
+    if custom && flow && !matches!(doc.table().kind, crate::Kind::Scalar) {
+        return Err("Custom injector flow requires a single scaling value in cc/min.".into());
+    }
     let snapshot = super::prepare(
         doc,
         &super::Request {
@@ -495,34 +617,38 @@ pub fn preview(doc: &Document, report: &Report) -> Result<Preview> {
     )?;
     let mut source = snapshot.source.clone();
     let mut warnings = Vec::new();
+    if !report.skipped.is_empty() {
+        warnings.push(format!(
+            "Sample filters off · {}",
+            report.skipped.join(", ")
+        ));
+    }
+    if custom {
+        let label = match role {
+            Destination::Maf => "MAF scaling",
+            Destination::Flow => "Injector flow",
+            Destination::Latency => "Injector latency",
+        };
+        warnings.push(format!("Custom destination · {label} for this review only. Check the table and units before applying."));
+    }
     let mut volts = Vec::new();
     let mut extrapolated = Vec::new();
-    match report
-        .model
-        .as_ref()
-        .ok_or("A valid fit is required before preview.")?
-    {
+    match model {
         Model::Maf {
             coefficients,
             scale,
             lo,
             hi,
         } => {
-            if !matches!(
-                name,
-                "MAF Sensor Scaling"
-                    | "MAF Sensor Scaling (16x16)"
-                    | "MAF"
-                    | "MAF (1024 kg/hr Mode) (256x1)"
-                    | "MAF (2048 kg/hr Mode) (EDIT)"
-                    | "MAF · Folded"
-                    | "MAF · Curve"
-            ) || !matches!(unit.split(" [").next(), Some("g/s" | "kg/h" | "kg/hr"))
-            {
-                return Err("Select a recognized MAF scaling table in g/s or kg/hr.".into());
+            if maf::maf_flow_unit(&unit).is_none() {
+                return Err("Select a MAF scaling table in g/s or kg/hr.".into());
             }
             maf::check_mode(doc, &mut warnings)?;
             volts = voltages(doc, &snapshot)?;
+            if custom {
+                super::map::validate_axis(&volts, false)
+                    .map_err(|_| "Custom MAF scaling requires a single, ordered voltage axis.")?;
+            }
             let (min, max) = range(&report.points);
             for (index, (value, &x)) in source.iter_mut().zip(&volts).enumerate() {
                 if x >= *lo && x <= *hi {
@@ -543,9 +669,9 @@ pub fn preview(doc: &Document, report: &Report) -> Result<Preview> {
                 ));
             }
         }
-        Model::Injector { flow, latency } => match (name, unit.as_str()) {
-            ("Injector Flow Scaling" | "Injector Scaling", "cc/min") => source.fill(*flow),
-            ("Fuel Injector - Dead Time / Latency", "ms") => {
+        Model::Injector { flow, latency } => match (role, unit.as_str()) {
+            (Destination::Flow, "cc/min") => source.fill(*flow),
+            (Destination::Latency, "ms") => {
                 for v in &mut source {
                     *v += latency;
                 }
@@ -571,6 +697,6 @@ pub fn preview(doc: &Document, report: &Report) -> Result<Preview> {
     )?;
     result.volts = volts;
     result.marked = extrapolated;
-    result.warnings = warnings;
+    result.warnings.extend(warnings);
     Ok(result)
 }

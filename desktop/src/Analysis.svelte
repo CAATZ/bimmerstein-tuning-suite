@@ -6,9 +6,11 @@
   import {breakpointLabels,gridFitLimit,studioAxis} from "./workspace";
   import {differenceLabel,fixedEven,stepDigits,preciseText} from "./numeric";
   import { diameter, studioCopy, studioPaste, pasteSummary, revisePreview, type Revision } from "./analysis";
-  import { preview, applyPreview, number, numbers, catalog, expand, rectangle, loadTransfers, mergeTransfers, transferVolts, type Transfer, type Review } from "./analysis";
+  import { preview, applyPreview, number, numbers, type LimitedCell, expand, rectangle, loadTransfers, mergeTransfers, transferVolts, type Transfer, type Review } from "./analysis";
   import TransferPlot from "./TransferPlot.svelte";
   import MafTransfers from "./MafTransfers.svelte";
+  import TransferImport from "./TransferImport.svelte";
+  let importReview:ReturnType<typeof TransferImport>;
   import StudioZoom from "./StudioZoom.svelte";
   import StudioAdjust from "./StudioAdjust.svelte";
   import GridMenu, {menuKey,type Action} from "./GridMenu.svelte";
@@ -51,7 +53,7 @@
   let discardReason=$state<"reload"|"close"|"setting">("close"), discardAction:()=>void;
   let input=$state<HTMLInputElement>(), editing=$state(false);
   let notice=$state("");
-  let history=$state.raw<number[][]>([]), step=$state(0);
+  let history=$state.raw<{values:number[];limited:LimitedCell[]}[]>([]), step=$state(0);
   let draft=$state(""), x=$state(""), y=$state("");
   let draftTouched=false;
   let reviewedX=$state(""), reviewedY=$state("");
@@ -59,7 +61,7 @@
   const axesDraft=$derived(!!result && operation==="resample" && (reviewedX!==x || reviewedY!==y));
   let applied=$state(false);
   let applying=false, saveAfterApply=false;
-  let proposal=$state.raw<{kind:"repair"|"smoothing";values:number[];fromGrid:boolean}>();
+  let proposal=$state.raw<{kind:"repair"|"smoothing";values:number[];limited:LimitedCell[];fromGrid:boolean}>();
   let smoothConfirm:HTMLDialogElement;
   let repairButton=$state<HTMLButtonElement>(), smoothButton=$state<HTMLButtonElement>();
   let generated=$state.raw<number[]>([]);
@@ -106,7 +108,34 @@
   const targetUnit=$derived(destination?.flow_unit || manualUnit);
   const needUnit=$derived(externalFlow && !targetUnit);
   const displayUnit=$derived(!maf?view.unit:(transfer || pasteValues) && !p?"kg/hr":targetUnit || view.unit);
-  const local=$derived(history[step] ?? original);
+  const local=$derived(history[step]?.values ?? original);
+  const sourceLimits=$derived(maf?[]:history[step]?.limited??[]);
+  const resultLimits=$derived.by(()=>{
+    if(!p)return [];
+    if(operation!=="edit" || !sourceLimits.length)return p.limited;
+    return mergeLimits(p.values,p.limited,sourceLimits);
+  });
+  const visibleLimits=$derived(layer==="Source"?sourceLimits:resultLimits);
+  const activeLimits=$derived(p?resultLimits:sourceLimits);
+  const limitMap=$derived(new Map(visibleLimits.map(v=>[v.index,v])));
+  const selectedLimit=$derived(limitMap.get(cursor));
+  const peakLimit=$derived(maf?activeLimits.reduce<LimitedCell|undefined>(
+    (peak,cell)=>!peak||cell.requested>peak.requested?cell:peak,undefined):undefined);
+  const requestedFlow=$derived(maf && p && layer==="Result" && p.limited.length?p.calculated:undefined);
+  function mergeLimits(values:number[],limits:LimitedCell[],previous:LimitedCell[],touched:number[]=[]){
+    const skip=new Set([...touched,...limits.map(v=>v.index)]);
+    return [...previous.filter(v=>values[v.index]===v.stored&&!skip.has(v.index)),...limits].sort((a,b)=>a.index-b.index);
+  }
+  async function visit(indices:number[],label:string){
+    if(editing || !indices.length)return;
+    if(p && layer!=="Result")showLayer("Result");
+    const next=(indices.indexOf(cursor)+1)%indices.length;
+    if(!grid||overview)choosePlot("Grid");
+    select(indices[next]);
+    notice=label+" "+(next+1)+" of "+indices.length;
+    await tick();
+    revealCursor();
+  }
   const edits=$derived(local.reduce((n,v,i)=>n+Number(v!==original[i]),0));
   const originalX=$derived(axis.map(c=>c.real).join(" "));
   const originalY=$derived(height===1?"":view.y.map(c=>c.real).join(" "));
@@ -168,7 +197,7 @@
   const colNames=$derived(headers(gridCols)),rowNames=$derived(headers(gridRows));
   const valueLabel=(v:number)=>layer==="Difference"?differenceLabel(v,decimals):fixedEven(v,decimals);
   const labels=$derived(shown.map(valueLabel));
-  const readout=(i:number)=>Number(labels[i])===shown[i]?labels[i]:fmt(shown[i]);
+  const readout=(i:number)=>maf || Number(labels[i])===shown[i]?labels[i]:fmt(shown[i]);
   const font=$derived(Math.round(fontSize*96/72));
   const area=$derived(region.length ? (height===1?region.length+" points":
     (region.at(-1)!%width-region[0]%width+1)+" × "+(Math.floor(region.at(-1)!/width)-Math.floor(region[0]/width)+1)):"");
@@ -183,7 +212,7 @@
   });
   function reload(){
     reset();
-    history=[original];
+    history=[{values:original,limited:[]}];
     cursor=anchor=step=0;
     region=[];
     selections={Source:[],Result:[],Difference:[]};
@@ -344,10 +373,11 @@
     if(result?.can_undo)confirmDiscard("setting",action);
     else action();
   }
-  function record(values:number[]){
+  function record(values:number[],limited:LimitedCell[]=[],touched:number[]=[]){
+    const merged=mergeLimits(values,limited,sourceLimits,touched);
     reset();
-    if(values.every((v,i)=>v===local[i]))return;
-    history=[...history.slice(0,step+1),values].slice(-100);
+    if(values.every((v,i)=>v===local[i]) && merged.length===sourceLimits.length && merged.every((cell,i)=>cell.requested===sourceLimits[i].requested && cell.index===sourceLimits[i].index))return;
+    history=[...history.slice(0,step+1),{values,limited:merged}].slice(-100);
     step=history.length-1;
   }
   async function revise(action:Revision,selection?:number[]){
@@ -373,14 +403,14 @@
     busy=true;notice=error="";
     try{
       const {id,revision,table}=view;
-      const {values,edited}=await invoke<{values:number[];edited:boolean}>("adjust_studio",{
+      const {values,limited,edited}=await invoke<{values:number[];limited:LimitedCell[];edited:boolean}>("adjust_studio",{
         id,revision,table,request:{source:local,selected,operation,amount}
       });
-      if(!edited)notice="The adjustment did not change any selected value.";
+      if(!edited && !limited.length)notice="The adjustment did not change any selected value.";
       else changeSource(()=>{
         // Qt invalidates Result even when the proposed Source edit rounds back.
         const previous=local;
-        record(values);
+        record(values,limited,selected);
         draft=String(local[cursor]);
         notice=local===previous?"Rounded to the same values. Preview again.":"";
       });
@@ -400,7 +430,7 @@
     busy=true;notice=error="";
     try{
       const {id,revision,table}=view;
-      const {values,marked}=await invoke<{values:number[];marked:number[]}>("studio_operation",{
+      const {values,marked,limited}=await invoke<{values:number[];marked:number[];limited:LimitedCell[]}>("studio_operation",{
         id,revision,table,request:{token:inResult?result?.token:null,source:inResult?[]:local,
           operation:op,strength:op==="smooth"?strength:undefined,selected:op==="repair"?selected:[]}
       });
@@ -415,13 +445,13 @@
           await tick();
           focusCell()?.scrollIntoView({block:"center",inline:"center"});
         }
-      }else proposal={kind:op==="repair"?"repair":"smoothing",values,fromGrid};
+      }else proposal={kind:op==="repair"?"repair":"smoothing",values,limited,fromGrid};
     }catch(e){error=String(e);}
     finally{busy=false;}
   }
   function finishReview(accepted:boolean){
     if(!proposal)return;
-    const {kind,values,fromGrid}=proposal;
+    const {kind,values,limited,fromGrid}=proposal;
     proposal=undefined;
     const restore=()=>fromGrid?focusCell():(kind==="repair"?repairButton:smoothButton)?.focus();
     if(!accepted){
@@ -429,7 +459,7 @@
       return;
     }
     if(layer==="Source"){
-      record(values);
+      record(values,limited);
       draft=String(local[cursor]);
       notice="Source reviewed. Preview again before applying changes.";
       if(plot==="Grid")focusCell();
@@ -438,7 +468,8 @@
     }
     // Keep the user's Result selection and generated axes.
     const changes:[number,number][]=[];
-    for(let i=0;i<values.length;i++)if(values[i]!==shown[i])changes.push([i,values[i]]);
+    const requested=new Map(limited.map(v=>[v.index,v.requested]));
+    for(let i=0;i<values.length;i++)if(values[i]!==shown[i]||requested.has(i))changes.push([i,requested.get(i)??values[i]]);
     if(changes.length)void revise({kind:"edit",changes});
     else {
       notice="The reviewed values already match Result.";
@@ -467,11 +498,11 @@
     busy=true;
     try{
       const {id,revision,table}=view;
-      const checked=await invoke<{values:number[]}>("studio_operation",{
+      const checked=await invoke<{values:number[];limited:LimitedCell[]}>("studio_operation",{
         id,revision,table,request:{operation:"edit",source:values,selected:touched}
       });
       changeSource(()=>{
-        record(checked.values);
+        record(checked.values,checked.limited,touched);
         setSelection(touched);editing=false;
         draft=String(local[cursor]);
         notice=pasteNotice || (edits?"":"Source matches the table.");
@@ -665,8 +696,8 @@
     if(!file)return;
     error=""; busy=true;
     try{
-      const incoming=catalog(await file.text());
-      if(!incoming.length)throw new Error("This catalog contains no MAF transfers.");
+      const incoming=await importReview.review(await file.text(),transfers);
+      if(!incoming)return;
       transfers=mergeTransfers(transfers,incoming);
       catalogLoaded=true;
       useTransfer("record:"+incoming[0].id);
@@ -710,7 +741,7 @@
     finally{busy=false;}
   }
   async function apply(){
-    if(!result || busy || editing || axesDraft)return;
+    if(!result || busy || editing || axesDraft || result.preview.blocked)return;
     const changed=result.preview.changed>0;
     applying=busy=true;
     try{
@@ -916,8 +947,8 @@
                     {@const changed=editable && shown[i]!==baseline[i]}
                     <svelte:element this={"td"} role="gridcell" style={colors||overview?(layer==="Difference"?delta.style(shown[i]):heat(shown[i],low,high,paletteName)):""}
                       class:changed data-change={changed?(shown[i]>baseline[i]?"increase":"decrease"):undefined}
-                      data-testid={"analysis-"+i} class:flagged={flagged.has(i)} aria-selected={marks.has(i)}
-                      title={shown[i]+" "+displayUnit} tabindex={cursor===i?0:-1}
+                      data-testid={"analysis-"+i} class:limited-cell={limitMap.has(i)} class:flagged={flagged.has(i)} aria-selected={marks.has(i)}
+                      title={limitMap.has(i)?"Limited · Requested "+limitMap.get(i)!.requested+" → Stored "+limitMap.get(i)!.stored+" "+displayUnit:shown[i]+" "+displayUnit} tabindex={cursor===i?0:-1}
                       oncontextmenu={e=>context(e,i)}
                       onpointerdown={e=>{if(e.button===2 && e.target!==input)e.preventDefault();else if(!busy && !editing && e.button===0)select(i,e.shiftKey,e.ctrlKey||e.metaKey);}}
                       onpointerenter={e=>{if(!busy && !editing && e.buttons===1)select(i,true);}}
@@ -938,7 +969,7 @@
         {#if split && alternate && layer==="Source"}{@render referenceGrid("Result",alternate)}{/if}
         </div>
       {:else if plot==="Transfer" && maf}
-        <TransferPlot values={shown} name={layer} unit={displayUnit} other={layer==="Result"?compared:layer==="Source"?p?.values:undefined}
+        <TransferPlot values={shown} requested={requestedFlow} limited={limitMap} name={requestedFlow?"Stored":layer} unit={displayUnit} other={layer==="Result"?compared:layer==="Source"?p?.values:undefined}
           otherVolts={layer==="Source"?p?.volts:relative==="source"&&(transfer||pasteValues)?transferVolts:destination?.volts}
           label={layer==="Result"?(relative==="source"?"Source":"Original"):"Result"} at={cursor} {volts} select={select}/>
       {:else if surfaceActive}
@@ -982,7 +1013,7 @@
           {#if destination}
             {@const mode=destination.mode}
             {#if mode.status && error!==mode.status && !p?.warnings.includes(mode.status)}
-              <span class:failed={mode.mismatch}>{mode.status}</span>
+              <span class:caution={mode.mismatch}>{mode.status}</span>
             {/if}
             {#if mode.index!==null && onOpenMode}
               <button onclick={()=>leave(false,mode.index!)}>Open MAF Mode Table</button>
@@ -1023,7 +1054,8 @@
           <dl>
             <dt>Original</dt><dd>{valueLabel(original[cursor])}</dd>
             <dt>Source</dt><dd>{valueLabel(sourceValues[cursor])}</dd>
-            <dt>Result</dt><dd>{valueLabel(p.values[cursor])}</dd>
+            {#if selectedLimit}<dt class="caution">Requested</dt><dd class="caution">{maf?fixedEven(selectedLimit.requested,decimals):fmt(selectedLimit.requested)}</dd>{/if}
+            <dt>{selectedLimit?"Stored":"Result"}</dt><dd>{valueLabel(p.values[cursor])}</dd>
             <dt>Change from {compareSource?"source":"original"}</dt>
             <dd>{changeAtCursor>0?"+":""}{valueLabel(changeAtCursor)}</dd>
           </dl>
@@ -1131,7 +1163,7 @@
         {/if}
         <h2>Working copy</h2>
         {#if p && operation==="edit"}
-          <button class="full" disabled={!p.changed || editing} onclick={()=>p && record(p.values)}>Use result as source</button>
+          <button class="full" disabled={!p.changed || editing} onclick={()=>p && record(p.values,resultLimits)}>Use result as source</button>
         {/if}
         <button class="full" disabled={editing} onclick={()=>leave(true)}><i class="refresh"></i> Reload Source</button>
       {/if}
@@ -1149,9 +1181,14 @@
       {:else if p}
         {@const count=p.changed-p.axes_changed}
         <strong>{axesDraft?"Previous result":result?.can_undo?"Edited result":"Preview"}</strong>
-        {count} {count===1?"cell":"cells"} · {p.axes_changed} {p.axes_changed===1?"breakpoint":"breakpoints"} · {p.rounded} rounded at preview{operation==="resample"?" · "+p.marked.length+" extrapolated":""}
+        <button class="jump" disabled={editing || !count} title="Next changed cell" onclick={()=>visit(p!.changed_cells,"Changed")}>{count} {count===1?"cell":"cells"}</button>
+        · {p.axes_changed} {p.axes_changed===1?"breakpoint":"breakpoints"} ·
+        <button class="jump" disabled={editing || !p.rounded_cells.length} title="Next cell rounded at preview" onclick={()=>visit(p!.rounded_cells,"Rounded")}>{p.rounded_cells.length} rounded at preview</button>
+        {#if p.rounded>p.rounded_cells.length} · {p.rounded-p.rounded_cells.length} rounded breakpoints{/if}
+        {#if operation==="resample"} · <button class="jump" disabled={editing || !p.marked.length} title="Next extrapolated cell" onclick={()=>visit(p!.marked,"Extrapolated")}>{p.marked.length} extrapolated</button>{/if}
         {#if axesDraft}<span class="caution">Target axes changed. Replace the result or restore the reviewed axes.</span>
         {:else if layer==="Source" && !maf}<span class="caution">Editing Source clears Result. Apply uses Result.</span>
+        {:else if p.blocked}<span class="caution">Preview only · {p.blocked}</span>
         {:else if !p.changed} · Matches the table
         {:else} · Apply before saving (Ctrl+S){/if}
       {:else if maf}Choose the transfer and target diameter, then preview the new flow.
@@ -1160,6 +1197,19 @@
       {:else if !notice}<strong>Working copy</strong>Edit cells, preview the changes, then apply to the table.{/if}
       {#if notice && !busy}<span>{notice}</span>{/if}
     </div>
+    {#if activeLimits.length}
+      {@const first=activeLimits[0]}
+      {@const cell=selectedLimit??peakLimit??first}
+      <div class="limits caution" role="status">
+        <button class="jump" disabled={editing} title="Show the next limited cell" onclick={()=>visit(activeLimits.map(v=>v.index),"Limited")}>{activeLimits.length} limited</button>
+        {#if maf && p}of {p.values.length} · first at {fmt(p.volts[first.index])} V · {/if}
+        {maf && !selectedLimit?"Peak at point":"Point"} {cell.index+1} · Requested {maf?fixedEven(cell.requested,decimals):fmt(cell.requested)} → stored {maf?fixedEven(cell.stored,decimals):fmt(cell.stored)} {displayUnit}
+        {#if maf && p}
+          <button class="jump" onclick={()=>{showLayer("Result");choosePlot("Transfer");select(cell.index);}}>Compare curves</button>
+          <div>Flow flattens at the limit. Review the housing, sensor, series resistor or MAF mode.</div>
+        {/if}
+      </div>
+    {/if}
     {#each p?.warnings??[] as warning}<div class="caution">{warning}</div>{/each}
   </div>
   <div class="actions">
@@ -1172,7 +1222,7 @@
       <button class:primary={axesDraft} title="Recalculate from Source and replace edits to Result"
         disabled={busy || editing || locked} onclick={()=>calculate()}>Replace result</button>
     {/if}
-    <button title={!p?"Preview the working copy first":axesDraft?"Preview the new axes or restore the reviewed ones":"Apply Result as one editor Undo step"} class:primary={p && !axesDraft} disabled={busy || editing || axesDraft || locked || !p || maf && !p.changed}
+    <button title={!p?"Preview the working copy first":axesDraft?"Preview the new axes or restore the reviewed ones":"Apply Result as one editor Undo step"} class:primary={p && !axesDraft} disabled={busy || editing || axesDraft || locked || !p || !!p.blocked || maf && !p.changed}
       aria-describedby="studio-target" onclick={apply}>Apply to table</button>
   </div>
   <GridMenu bind:this={cellMenu} label="Studio cell commands" back={focusCell}/>
@@ -1189,6 +1239,7 @@
   </div>
 </dialog>
 
+<TransferImport bind:this={importReview}/>
 {#if proposal}
   <StudioReview {proposal} {layer} clearsResult={layer==="Source" && !!result} before={{values:shown,x:cols,y:height===1?[]:rows}}
     initialCursor={cursor} {font} {decimals} {axisUnits} unit={view.unit} {colors} {paletteName} {light} done={finishReview}/>
@@ -1305,6 +1356,12 @@
   .readout {font:1em var(--mono);font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
   .sample-voltage {padding-inline:var(--space-2);border-inline:1px solid var(--line);color:var(--text)}
   .readout strong {min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+  table :global(td.limited-cell) {outline:2px solid var(--warn);outline-offset:-2px;box-shadow:inset 0 0 0 3px #29200e}
+  .jump {display:inline;min-height:0;height:auto;border:0;background:none;color:inherit;padding:2px 1px;text-decoration:underline;text-underline-offset:2px}
+  .jump:disabled {opacity:1;text-decoration:none;cursor:default}
+  .jump:enabled:hover {background:var(--surface);color:var(--text)}
+  .limits {line-height:1.4;font-variant-numeric:tabular-nums}
+  .limits .jump {font-weight:600}
   .feedback {padding:var(--space-2) var(--space-3);max-height:15dvh;overflow:auto;user-select:text}
   .target {display:none;gap:var(--space-2);white-space:nowrap;align-items:baseline}
   .target.preview {display:flex}

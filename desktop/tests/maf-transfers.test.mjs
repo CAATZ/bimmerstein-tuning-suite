@@ -17,7 +17,7 @@ test("the 25 bundled transfers are independent defaults only for a missing catal
   });
   const defaults=await loadTransfers();
   assert.equal(defaults?.length,25);
-  assert.deepEqual(catalog(json(defaults)),defaults);
+  assert.deepEqual(catalog(json(defaults)).records,defaults);
   defaults[0].flow_values_kg_per_hr[0]++;
   assert.notDeepEqual(await loadTransfers(),defaults);
   saved=[];
@@ -28,15 +28,27 @@ test("the 25 bundled transfers are independent defaults only for a missing catal
 
 test("both forms of the Python v1 catalog retain identity, diameter and 256 values", () => {
   const custom = {...record, default_tube_diameter_in:3.25};
-  assert.deepEqual(catalog(json([custom])),[custom]);
-  assert.deepEqual(catalog(json([record])),[{...record,default_tube_diameter_in:2.6}]);
-  assert.deepEqual(catalog(json([])),[]);
-  assert.throws(()=>catalog(json([record,record])));
-  assert.throws(()=>catalog(json([{...record,flow_unit:"lb/hr"}])));
-  assert.throws(()=>catalog(json([{...record,flow_values_kg_per_hr:flows.slice(1)}])));
+  assert.deepEqual(catalog(json([custom])).records,[custom]);
+  assert.deepEqual(catalog(json([record])).records,[{...record,default_tube_diameter_in:2.6}]);
+  assert.deepEqual(catalog(json([])).records,[]);
+  assert.throws(()=>catalog('{"catalog_version":"v2","records":[]}'));
+  assert.throws(()=>catalog('invalid'));
+  assert.equal(catalog(json([{...record,flow_unit:"lb/hr"}])).records.length,0);
+  assert.equal(catalog(json([{...record,flow_values_kg_per_hr:flows.slice(1)}])).records.length,0);
   const extra={...custom,id:"two"};
   const edited={...custom,display_name:"Edited"};
   assert.deepEqual(mergeTransfers([custom,extra],[edited]),[edited,extra]);
+});
+
+test("import review keeps the first valid record and reports skips separately from replacements",()=>{
+  const existing={...record,default_tube_diameter_in:2.2};
+  const item={...existing,id:"new"};
+  const report=catalog(json([null,{...item,voltage_unit:"mV"},record,item,{...item,display_name:"duplicate"}]),[existing]);
+  assert.deepEqual(report.records,[{...record,default_tube_diameter_in:2.6},item]);
+  assert.equal(report.duplicates,1);
+  assert.deepEqual(report.issues.map(issue=>issue.row),[1,2,5]);
+  assert.deepEqual([...report.replacements],["one"]);
+  assert.equal(existing.default_tube_diameter_in,2.2);
 });
 
 test("transfer clipboard keeps exact values across selection, full grid and JSON round trips",()=>{
@@ -46,7 +58,7 @@ test("transfer clipboard keeps exact values across selection, full grid and JSON
     const text=transferCopy(data,selection);
     assert.deepEqual(transferPaste(Array(256).fill(0),text,0,0),data);
   }
-  assert.deepEqual(catalog(json([{...record,flow_values_kg_per_hr:data}]))[0].flow_values_kg_per_hr,data);
+  assert.deepEqual(catalog(json([{...record,flow_values_kg_per_hr:data}])).records[0].flow_values_kg_per_hr,data);
 });
 
 test("manager clipboard drops axis headers on paste and preserves sparse cells", () => {

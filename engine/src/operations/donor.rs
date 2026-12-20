@@ -1,7 +1,7 @@
 //! Review the representable result, including every affected alias, before copying a table.
 use crate::{
-    Change, Document, Kind, Table, Target,
-    analysis::{Grid, Request, transform},
+    Change, Document, Kind, Storage, Table, Target,
+    analysis::{Grid, LimitedCell, Request, data_code, transform},
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +31,8 @@ pub struct Donor {
     pub shared: Vec<String>,
     pub padding: [usize; 2],
     pub rounded: usize,
+    /// Include inputs that hit a limit already present in the destination.
+    pub limited: Vec<LimitedCell>,
     pub outside: usize,
     /// Reviewed cells held at a donor boundary, including unchanged values.
     pub held: Vec<[usize; 2]>,
@@ -122,14 +124,24 @@ impl Donor {
         if current.real == value {
             return Ok(());
         }
-        let (field, _) = dest.table().locate(target)?;
+        let (field, index) = dest.table().locate(target)?;
         if field.storage.width() == 0 {
             return Err("Fixed axis differs. Resample onto destination axes.".into());
         }
-        let raw = field.quantize_strict(value)?;
+        // Only numeric data cells may saturate. An altered breakpoint would
+        // change the meaning of every value in its row or column.
+        let previous_limits = self.limited.len();
+        let raw = match target {
+            Target::Cell(..) if numeric(&field.storage) => {
+                data_code(field, index, value, &mut self.limited)?
+            }
+            _ => field.quantize_strict(value)?,
+        };
         let real = field.real(raw);
-        self.rounded +=
-            usize::from((real - value).abs() > 1e-12 * value.abs().max(real.abs()).max(1.));
+        if self.limited.len() == previous_limits {
+            self.rounded +=
+                usize::from((real - value).abs() > 1e-12 * value.abs().max(real.abs()).max(1.));
+        }
         if Some(raw) == current.raw {
             return Ok(());
         }
@@ -183,12 +195,59 @@ fn same_label(a: &str, b: &str) -> bool {
             .eq(b.split_whitespace().map(str::to_lowercase))
 }
 
+// Match Compare's unitKey in chart.ts. Preserve case-sensitive SI prefixes,
+// bracketed units, and different scales even when both describe mass flow.
+fn unit_key(label: &str) -> &str {
+    let mut unit = label.trim();
+    if let Some((prefix, suffix)) = unit.strip_suffix(']').and_then(|s| s.rsplit_once('['))
+        && let Some((name, value)) = suffix.split_once('=')
+        && !value.is_empty()
+        && !value.contains(']')
+        && ["limit", "range", "min", "max"]
+            .iter()
+            .any(|key| name.trim().eq_ignore_ascii_case(key))
+    {
+        unit = prefix.trim_end();
+    }
+    if unit.eq_ignore_ascii_case("rpm") {
+        return "rpm";
+    }
+    if let Some((mass, time)) = unit.split_once('/')
+        && mass.trim_end().eq_ignore_ascii_case("kg")
+        && (time.trim_start().eq_ignore_ascii_case("hr")
+            || time.trim_start().eq_ignore_ascii_case("h"))
+    {
+        return "kg/h";
+    }
+    unit
+}
+
+fn numeric(storage: &Storage) -> bool {
+    !matches!(
+        storage.base(),
+        Storage::Index
+            | Storage::Labels(_)
+            | Storage::Hex(_)
+            | Storage::Bit(_)
+            | Storage::Patterns(_)
+    )
+}
+
 impl Table {
-    /// Candidate filtering and the final proposal share the same compatibility rules.
+    /// A compatible donor may still require resampling onto the current axes.
     pub fn check_donor(
         &self,
         source: &Table,
         channels: [Option<(&str, &str)>; 2],
+    ) -> Result<(), String> {
+        self.check_mapping(source, channels, true)
+    }
+
+    fn check_mapping(
+        &self,
+        source: &Table,
+        channels: [Option<(&str, &str)>; 2],
+        resample: bool,
     ) -> Result<(), String> {
         if self.locked
             || self.kind != source.kind
@@ -198,10 +257,14 @@ impl Table {
         {
             return Err("Select matching numeric table types and orientations.".into());
         }
-        if source.rows > self.rows || source.cols > self.cols {
-            return Err("The donor must fit the destination in both dimensions.".into());
+        let larger = source.rows > self.rows || source.cols > self.cols;
+        if larger && !resample {
+            return Err("The donor is larger. Choose Keep current axes (resample).".into());
         }
-        if self.values.unit.trim() != source.values.unit.trim() {
+        if larger && !(numeric(&source.values.storage) && numeric(&self.values.storage)) {
+            return Err("Only numeric values can be resampled from a larger donor.".into());
+        }
+        if unit_key(&self.values.unit) != unit_key(&source.values.unit) {
             return Err("Donor and destination data units differ.".into());
         }
         for (a, b, count, ids) in [
@@ -211,7 +274,18 @@ impl Table {
             if count == 1 {
                 continue;
             }
-            if a.storage.width() == 0 || b.storage.width() == 0 {
+            let physical = numeric(&a.storage) && numeric(&b.storage);
+            if larger && !physical {
+                return Err(
+                    "Resampling a larger donor needs numeric breakpoints on each axis.".into(),
+                );
+            }
+            if unit_key(&a.unit) != unit_key(&b.unit) {
+                return Err("Axis quantities or units differ.".into());
+            }
+            if (a.storage.width() == 0 || b.storage.width() == 0)
+                && !(resample && physical && a.storage != b.storage)
+            {
                 if a.storage != b.storage || a.name != b.name {
                     return Err("Fixed axes must have matching labels and dimensions.".into());
                 }
@@ -223,10 +297,7 @@ impl Table {
                 let (left, right) = ids
                     .filter(|(x, y)| !x.trim().is_empty() && !y.trim().is_empty())
                     .unwrap_or((&a.name, &b.name));
-                if a.unit.trim() != b.unit.trim()
-                    || left.trim().is_empty()
-                    || !same_label(left, right)
-                {
+                if left.trim().is_empty() || !same_label(left, right) {
                     return Err("Axis quantities or units differ.".into());
                 }
             }
@@ -273,7 +344,7 @@ impl Document {
             .tables()
             .get(index)
             .ok_or("Unknown donor calibration.")?;
-        t.check_donor(s, channels)?;
+        t.check_mapping(s, channels, mode == ImportMode::Resample)?;
         if mode == ImportMode::Exact && (t.rows, t.cols) != (s.rows, s.cols) {
             return Err("Exact import requires matching dimensions.".into());
         }
@@ -282,6 +353,7 @@ impl Document {
             shared: vec![],
             padding: [0, 0],
             rounded: 0,
+            limited: vec![],
             outside: 0,
             held: Vec::new(),
             active: self.active(),

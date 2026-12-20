@@ -202,6 +202,35 @@ await runPilot(async(page,dir)=>{
   await app.getByRole("button",{name:"Use latest samples"}).click();
   await app.getByText(/2 recent samples/).first().waitFor();
   assert.ok(!await button("Review in editor").isVisible());
+  // A fixed CSV interval is immutable while its cursor moves. Missing intake
+  // temperature must be opted out, and a bad speed reading stays a gap.
+  const sparse=["Time (s),P18,P12,P8,P2,P58,E19,E13,E218,E23,P9",
+    ...Array.from({length:10},(_,i)=>[i*60,1.3+i*.11,30,2000,90,14,5000,0,1,25,i?"":"N/A"].join(","))];
+  await app.getByTestId("open-csv").setInputFiles({name:"sparse.csv",mimeType:"text/csv",buffer:Buffer.from(sparse.join("\n"))});
+  await app.getByText(/1 invalid CSV reading left blank.*P9/).waitFor();
+  await click("Review");
+  await click("Full recording");
+  await app.getByText("10 rows",{exact:true}).waitFor();
+  await click("Analyze selection…");
+  await choose.getByRole("button",{name:"MAF",exact:true}).click();
+  assert.ok(await button("Analyze").isDisabled());
+  const filters=maf.locator("summary").filter({hasText:"Sample filters"});
+  await filters.click();
+  await maf.getByRole("checkbox",{name:"Intake temperature",exact:true}).uncheck();
+  await filters.click();
+  await maf.getByText(/Filters off · Intake temperature/).waitFor();
+  await click("Play");
+  await button("Pause").waitFor();
+  await click("Analyze");
+  await maf.getByText("10 accepted · 0 rejected").waitFor();
+  await click("Review in editor");
+  await dialog.getByText(/Sample filters off · Intake temperature/).waitFor();
+  await dialog.locator("tr.limited").first().waitFor();
+  for(const name of ["Requested","Stored"])await dialog.getByRole("columnheader",{name}).waitFor();
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  await dialog.waitFor({state:"hidden"});
+  await click("Pause");
+  assert.deepEqual(await readFile(path),expected);
   const closed=page.waitForEvent("close");
   await page.keyboard.press("Control+q").catch(e=>{if(!page.isClosed())throw e;});
   await closed;

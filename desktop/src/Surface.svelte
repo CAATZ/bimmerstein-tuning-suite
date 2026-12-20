@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {popoverTag} from "./popovers";
   import { onMount } from "svelte";
   import { palettes, type Palette, type Position, type View } from "./document";
   import {axisLabels,label} from "./workspace";
@@ -31,12 +32,17 @@
   const tucked=$derived(!studioPlot && barWidth<toolsWidth);
   let optionsButton=$state<HTMLButtonElement>();
 
-  function positionOptions(event:ToggleEvent & {currentTarget:HTMLDivElement}){
+  let optionsPanel:HTMLElement|undefined;
+  function positionOptions(event:ToggleEvent & {currentTarget:HTMLElement}){
     options=event.newState==="open";
-    if(!options || !optionsButton)return;
+    optionsPanel=options?event.currentTarget:undefined;
+    fitOptions();
+  }
+  function fitOptions(){
+    if(!optionsPanel || !optionsButton)return;
     // Keep the trigger reachable even if neither side fits the entire panel.
     const {top,bottom}=optionsButton.getBoundingClientRect();
-    event.currentTarget.style.maxHeight=Math.floor(Math.max(top,innerHeight-bottom)-12)+"px";
+    optionsPanel.style.maxHeight=Math.max(0,Math.floor(Math.max(top,innerHeight-bottom)-12))+"px";
   }
   let layer=$state<ReferenceLayer>("Values"),editing=$state(false);
   let change=$state<{point:Position;start:number;value:number}>();
@@ -282,6 +288,8 @@
   }
 </script>
 
+<svelte:window onresize={()=>{if(optionsPanel)requestAnimationFrame(fitOptions);}}/>
+
 {#snippet cameraTools()}
   <label class="chart-picker" title="Camera view">
     <i aria-hidden="true" style="--icon:url(/icons/camera.svg)"></i>
@@ -326,7 +334,7 @@
   </div>
   {/if}
   {#if section==="Surface"}
-    <div class="options" id={optionsId} popover="auto" role="group" aria-label="Surface view options"
+    <svelte:element this={popoverTag} class="options" id={optionsId} popover="auto" role="group" aria-label="Surface view options"
       onbeforetoggle={positionOptions}>
       <strong>View options</strong>
       {#if tucked}{@render cameraTools()}{/if}
@@ -353,7 +361,7 @@
       <button class="dismiss" aria-label="Close view options" title="Close view options (Esc)" popovertarget={optionsId} popovertargetaction="hide">
         <i aria-hidden="true" style="--icon:url(/icons/close.svg)"></i>
       </button>
-    </div>
+    </svelte:element>
   {/if}
 
   {#if section!=="Surface"}
@@ -450,7 +458,7 @@
     border-radius:8px;box-shadow:0 4px 12px #0003;
     grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2);
   }
-  .options:popover-open {display:grid}
+  .options:is(:popover-open,:global([open])) {display:grid}
   @supports (top:anchor(bottom)) {
     .options {
       margin:0;inset:auto;position-anchor:var(--options-anchor);

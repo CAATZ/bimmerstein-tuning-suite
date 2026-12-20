@@ -68,7 +68,9 @@ await runPilot(async page=>{
   await studio.getByText(/MAF mode mismatch.*Disabled/).waitFor();
   assert.equal(await studio.getByLabel("ECU preset").inputValue(),"MS41");
   assert.equal(await studio.getByLabel("Pull-up (Ω)").inputValue(),"8980");
+  await studio.getByLabel("Target",{exact:true}).fill("4");
   await button("Preview").click();
+  await studio.getByRole("grid",{name:"Result"}).waitFor();
   assert.ok(await button("Apply to table").isDisabled());
   await button("Open MAF Mode Table").click();
   await page.getByRole("button",{name:"Enabled",exact:true}).click();
@@ -148,6 +150,26 @@ await runPilot(async page=>{
   assert.equal(image[0x80],1);
   for(let i=0;i<256;i++)assert.equal(image.readUInt16LE(0x100+2*i),i);
 
+  await open(2);
+  await studio.getByLabel("Target",{exact:true}).fill("9");
+  await button("Preview").click();
+  const capped=studio.getByRole("button",{name:/^73 limited/});
+  await capped.waitFor();
+  assert.equal(await studio.locator("td.limited-cell").count(),73);
+  assert.ok(await button("Apply to table").isEnabled());
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  await page.screenshot({path:join(results,"limited-grid-"+scale+".png"),scale:"css"});
+  await plot.selectOption("Transfer");
+  await studio.locator("figure polyline.requested").waitFor();
+  await page.screenshot({path:join(results,"limited-plot-"+scale+".png"),scale:"css"});
+  await capped.click();
+  await studio.getByTestId("analysis-183").filter({hasText:"4095.9375"}).waitFor();
+  assert.equal(await studio.getByTestId("analysis-183").getAttribute("tabindex"),"0");
+  await button("Apply to table").click();
+  const limitedLast=page.getByTestId("window-0-2").getByTestId("cell-15-15");
+  await limitedLast.filter({hasText:"4095.94"}).waitFor();
+  await page.keyboard.press("Control+z");
+  await limitedLast.filter({hasText:"637.50"}).waitFor();
   await open(2);
   const point=studio.getByTestId("analysis-235");
   await point.click();

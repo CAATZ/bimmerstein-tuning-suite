@@ -2,17 +2,19 @@
   import {fitZoom,pasteSummary} from "./analysis";
   import {fixedEven} from "./numeric";
   import TransferPlot from "./TransferPlot.svelte";
+  import TransferImport from "./TransferImport.svelte";
   import GridMenu, {menuKey} from "./GridMenu.svelte";
   import {invoke} from "@tauri-apps/api/core";
   import { onMount, tick } from "svelte";
   import { heat, palettes, type Palette } from "./document";
-  import { catalog, loadTransfers, mergeTransfers, number, rectangle, saveTransfers, studioCopy, studioPaste, transferCopy,
+  import { loadTransfers, mergeTransfers, number, rectangle, saveTransfers, studioCopy, studioPaste, transferCopy,
     transferLabel, transferVolts, type Transfer } from "./analysis";
 
   let {initial, paletteName, onClose, onSave}:{
     initial?:Transfer[]; paletteName:Palette; onClose:()=>void; onSave:(entries:Transfer[])=>void;
   }=$props();
   let dialog:HTMLDialogElement, file:HTMLInputElement;
+  let importReview:ReturnType<typeof TransferImport>;
   let cellMenu:ReturnType<typeof GridMenu>;
   let input=$state<HTMLInputElement>();
   let records=$state.raw<Transfer[]>([]), index=$state(-1);
@@ -138,8 +140,8 @@
     if(!picked || !commit())return;
     busy=true;
     try {
-      const incoming=catalog(await picked.text());
-      if(!incoming.length)throw new Error("This catalog contains no MAF transfers.");
+      const incoming=await importReview.review(await picked.text(),records);
+      if(!incoming)return;
       query="";records=mergeTransfers(records,incoming);
       select(records.indexOf(incoming[0]));
     } catch(e){error=String(e);}
@@ -366,6 +368,7 @@
   </div>
   <GridMenu bind:this={cellMenu} label="Transfer cell commands" back={focusCell}/>
 </dialog>
+<TransferImport bind:this={importReview}/>
 
 <style>
   dialog {width:min(1180px,96vw);height:min(760px,94dvh);max-width:96vw;max-height:94dvh;padding:0;overflow:hidden}

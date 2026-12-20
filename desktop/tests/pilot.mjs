@@ -71,7 +71,7 @@ export async function runPilot(exercise, args = ['--demo'], config = ':temporary
   const stage=process.env.PILOT_STAGE;
   if (stage && !/^private-pilot-[a-f0-9]{32}$/.test(stage)) throw new Error("Choose a private stage name.");
   const portable=process.env.PILOT_BUILD==="portable";
-  const folder=portable?join(desktop,"../release/portable"):
+  const folder=portable?join(desktop,stage?"../.local/"+stage:"../release","portable"):
     stage?join(desktop, "../.local",stage):join(desktop, "src-tauri/target",build);
   const exe=portable?"BimmerStein-Tuning-Suite.exe":stage?"suite-pilot.exe":"suite-desktop.exe";
   const app = spawn(join(folder,exe), args, {

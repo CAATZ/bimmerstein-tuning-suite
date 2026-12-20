@@ -1,7 +1,8 @@
 <script lang="ts">
+  import {openPopover} from "./popovers";
   import { tick, untrack } from "svelte";
   import type {Choice} from "./commands";
-  let {menus}:{menus:()=>Record<string, Choice[]>}=$props();
+  let {menus,updateAvailable,showUpdate}:{menus:()=>Record<string, Choice[]>;updateAvailable:boolean;showUpdate:()=>void}=$props();
   const names=untrack(()=>Object.keys(menus()));
   let branch=$state("");
   let bar: HTMLDivElement;
@@ -35,7 +36,7 @@
     panel.querySelector<HTMLElement>("button:enabled")?.focus();
   }
   function access(e:KeyboardEvent){
-    if(!e.altKey || e.shiftKey || e.ctrlKey || e.defaultPrevented || e.repeat || document.querySelector("dialog[open],:popover-open"))return;
+    if(!e.altKey || e.shiftKey || e.ctrlKey || e.defaultPrevented || e.repeat || document.querySelector("dialog[open],"+openPopover))return;
     const index=names.findIndex(name=>name[0].toLowerCase()===e.key.toLowerCase());
     if(index<0)return;
     e.preventDefault();
@@ -80,6 +81,11 @@
     <button aria-label={name+" menu"} aria-keyshortcuts={"Alt+"+name[0]} aria-expanded={current===name} onkeydown={keys}
       onclick={e=>toggle(name,e.currentTarget)}>{name}</button>
   {/each}
+  {#if updateAvailable}
+    <button class="available" title="Update available" aria-label="Update available" onclick={()=>{close();showUpdate();}}>
+      <span aria-hidden="true">●</span> <span class="caption">Update available</span>
+    </button>
+  {/if}
   {#if current}
     {@const choices=menus()[current]}
     {@const items=branch?choices.find(c=>c.name===branch)?.items:choices}
@@ -103,6 +109,8 @@
   {/if}
 </div>
 <style>
+  .menubar .available {margin-left:auto;color:var(--chart);font-weight:600}
+  @container editor (max-width:44em){.available .caption{display:none}}
   .menubar {display:flex;flex:none;overflow-x:auto;scrollbar-width:thin;min-height:max(var(--control-sm),2em);background:var(--bar);padding-inline:var(--space-1)}
   button {border:0;background:none;padding:0 var(--space-2);white-space:nowrap;min-height:var(--control-sm)}
   @container editor (width < 34em){.menubar > button {padding-inline:var(--space-1)}}

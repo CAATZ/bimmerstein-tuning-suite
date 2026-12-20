@@ -4,6 +4,7 @@ use crate::{Document, Field, Target, operations::Operation};
 
 #[derive(serde::Serialize)]
 pub struct AdjustedSource {
+    pub limited: Vec<super::LimitedCell>,
     pub values: Vec<f64>,
     // Qt emits valuesEdited before quantization, even when rounding restores the value.
     pub edited: bool,
@@ -27,19 +28,21 @@ pub fn adjust_source(
         y,
         values: source.to_vec(),
     };
-    let edited = grid.adjust(&table.values, selected, operation, amount)?;
+    let mut limited = vec![];
+    let edited = grid.adjust(&table.values, selected, operation, amount, &mut limited)?;
     for (i, value) in grid.values.iter_mut().enumerate() {
         if *value != source[i] {
             stage(doc, Target::Cell(i / table.cols, i % table.cols), value)?;
         }
     }
     Ok(AdjustedSource {
+        limited,
         values: grid.values,
         edited,
     })
 }
 
-// Only step buttons clamp. A step smaller than one raw count still moves by one.
+// A step smaller than one raw count still moves by one.
 fn step(field: &Field, current: f64, amount: f64) -> Result<f64> {
     let before = field.quantize_strict(current)?;
     let mut after = field.quantize(current + amount)?;
@@ -58,6 +61,7 @@ impl Grid {
         selection: &[usize],
         operation: Operation,
         amount: f64,
+        limited: &mut Vec<super::LimitedCell>,
     ) -> Result<bool> {
         if selection.is_empty() || selection.iter().any(|&i| i >= self.values.len()) {
             return Err("Select one or more cells inside the table.".into());
@@ -80,12 +84,15 @@ impl Grid {
             let current = self.values[i];
             let next = match operation {
                 Operation::Interpolate => interpolated[position],
-                Operation::Increment => step(field, current, amount)?,
+                Operation::Increment => {
+                    super::data_code(field, i, current + amount, limited)?;
+                    step(field, current, amount)?
+                }
                 _ => operation.arithmetic(current, amount)?,
             };
             if next != current {
                 edited = true;
-                let value = field.real(field.quantize_strict(next)?);
+                let value = field.real(super::data_code(field, i, next, limited)?);
                 self.values[i] = value;
                 if padded && value != current {
                     changed.push(i);

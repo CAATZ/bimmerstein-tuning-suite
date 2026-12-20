@@ -122,6 +122,7 @@ pub struct Row {
 pub struct View {
     pub session: usize,
     pub source: &'static str,
+    pub csv_warning: Option<String>,
     pub rate_hz: Option<f64>,
     pub port: Option<String>,
     pub connecting: bool,
@@ -258,7 +259,7 @@ impl Session {
             .iter()
             .enumerate()
             .filter_map(|(i, c)| {
-                (matches!(source, Source::Csv(_)) || c.problem(false).is_none()).then_some(i)
+                (matches!(source, Source::Csv { .. }) || c.problem(false).is_none()).then_some(i)
             })
             .collect();
         let entries = indices
@@ -318,7 +319,7 @@ impl Session {
         }
     }
     fn total(&self) -> Option<usize> {
-        if let Source::Csv(samples) = &self.source {
+        if let Source::Csv { samples, .. } = &self.source {
             Some(samples.len())
         } else {
             None
@@ -374,7 +375,7 @@ impl Session {
         } else {
             0
         };
-        let csv = matches!(self.source, Source::Csv(_));
+        let csv = matches!(self.source, Source::Csv { .. });
         let rows = self
             .channels
             .iter()
@@ -422,6 +423,10 @@ impl Session {
         View {
             session: self.session,
             source: self.source.name(),
+            csv_warning: match &self.source {
+                Source::Csv { warning, .. } => warning.clone(),
+                _ => None,
+            },
             rate_hz: live.filter(|_| self.playing).map(live::Live::rate),
             port: live.map(|l| l.config.port.clone()),
             connecting: live.is_some_and(|l| l.connecting),
@@ -645,7 +650,7 @@ impl Session {
         Self::polled(
             &self.channels,
             &self.indices,
-            matches!(self.source, Source::Csv(_)),
+            matches!(self.source, Source::Csv { .. }),
             self.memory(),
             self.trigger.as_ref(),
         )
@@ -688,7 +693,7 @@ impl Session {
         let columns = Self::available(
             &self.channels,
             &order,
-            matches!(self.source, Source::Csv(_)),
+            matches!(self.source, Source::Csv { .. }),
             self.memory(),
         );
         let dir = self.log_dir.as_deref().unwrap_or(&self.dir);
@@ -721,7 +726,7 @@ impl Session {
             return Err("Reconnect to start a new replay.".into());
         }
         let memory = self.memory();
-        let csv = matches!(self.source, Source::Csv(_));
+        let csv = matches!(self.source, Source::Csv { .. });
         let selected = Self::polled(
             &self.channels,
             &self.indices,
@@ -773,7 +778,7 @@ impl Session {
         let channels = Self::available(
             &self.channels,
             &self.indices,
-            matches!(self.source, Source::Csv(_)),
+            matches!(self.source, Source::Csv { .. }),
             self.memory(),
         );
         // Live and scripted decoders preserve the definition's original values in
@@ -860,7 +865,7 @@ impl Session {
 
     fn delay(&self, speed: f64) -> Duration {
         let ms = match &self.source {
-            Source::Csv(samples) if self.index > 0 && !self.ended() => {
+            Source::Csv { samples, .. } if self.index > 0 && !self.ended() => {
                 samples[self.index].timestamp_ms - samples[self.index - 1].timestamp_ms
             }
             _ => 100.,
@@ -1064,7 +1069,7 @@ impl Session {
                         .iter()
                         .position(|c| {
                             c.id == id
-                                && (matches!(self.source, Source::Csv(_))
+                                && (matches!(self.source, Source::Csv { .. })
                                     || c.problem(self.memory()).is_none())
                         })
                         .filter(|_| threshold.is_finite())

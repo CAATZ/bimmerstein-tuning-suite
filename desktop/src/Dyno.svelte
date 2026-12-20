@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {hidePanel,popoverTag} from "./popovers";
   import { invoke } from "@tauri-apps/api/core";
   import {tick,untrack} from "svelte";
   import {differenceLabel} from "./numeric";
@@ -16,7 +17,7 @@
     frontal_area_ft2:number; transmission:string; gear_ratios:number[];
     tire_width_mm:number; tire_aspect_pct:number; wheel_size_in:number;
   };
-  type Timer = {readings:number; missing:number; zero_to_sixty_s:number|null; start_mph:number; start_ms:number; input_unit:string; assumed_unit:boolean; rolling_to_sixty_s:number|null; splits:Record<string,[number,number]>};
+  type Timer = {csv_warning:string|null; readings:number; missing:number; zero_to_sixty_s:number|null; start_mph:number; start_ms:number; input_unit:string; assumed_unit:boolean; rolling_to_sixty_s:number|null; splits:Record<string,[number,number]>};
   let cars = $state<Profile[]>([{
     name:"Example · manual",car_mass_lb:3200,final_ratio:3.4,roll_coeff:0.012,drag_coeff:0.31,
     frontal_area_ft2:22,transmission:"manual",gear_ratios:[3.1,2.1,1.4,1,0.8],
@@ -43,15 +44,15 @@
   let input = $state<HTMLInputElement>()!;
   let profileInput = $state<HTMLInputElement>()!;
   let runInput = $state<HTMLInputElement>()!;
-  let runMenu = $state<HTMLDivElement>()!;
-  let referenceMenu = $state<HTMLDivElement>()!;
+  let runMenu = $state<HTMLElement>()!;
+  let referenceMenu = $state<HTMLElement>()!;
   const metric = $derived(units === "Metric");
   const last = $derived(timing ? timer : run);
   let inputRevision=$state(0),calculated=$state(""),timedInputs=$state("");
   const inputs=$derived(JSON.stringify([clip,selection?.interval.session,inputRevision,profile,settings]));
   const timingInputs=$derived(JSON.stringify([clip,selection?.interval.session,inputRevision,kmh]));
   const stale=$derived(timing?timer && timedInputs!==timingInputs:run && calculated && calculated!==inputs);
-  const smoothingOrders = Array.from({ length: 15 }, (_, i) => i + 5);
+  const smoothingOrders = Array.from({ length: 19 }, (_, i) => i + 1);
   const capture=$derived(view.capture);
   const required=$derived(timing?["P9"]:["P8","P13"]);
   const available=$derived(required.every(id=>view.entries.some(e=>e.id===id)
@@ -180,7 +181,7 @@
   function save() {
     // Disable the settings only after closing the popover. A disabled
     // invoker no longer performs its native hide action in WebView2.
-    runMenu.hidePopover();
+    hidePanel(runMenu);
     void perform(async () => {
       await dyno<string>("save",{run});
       await onoutput();
@@ -250,6 +251,8 @@
     </div>
     {#if settings.order > 13 || (run?.order ?? 0) > 13}
       <p role="status">Sparse pulls can distort power and torque peaks at high orders, especially 17–19. Compare with order 9.</p>
+    {:else if settings.order < 5}
+      <p role="status">Low orders can flatten peaks. Check the fit against a longer pull.</p>
     {/if}
     <div class="fields" role="group" aria-label="Pull limits">
       <label>Throttle min % <input type="number" min="0" max="100" step="any" bind:value={settings.tps_min}/></label>
@@ -286,7 +289,7 @@
         <div role="group" aria-label="Run files">
           <button popovertarget="dyno-runs">Runs {@render chevron()}</button>
           <input hidden type="file" accept=".dyno" bind:this={runInput} onchange={() => load(runInput,"open")}/>
-          <div popover="auto" id="dyno-runs" bind:this={runMenu}>
+          <svelte:element this={popoverTag} popover="auto" id="dyno-runs" bind:this={runMenu} aria-label="Runs">
             <button popovertarget="dyno-runs" popovertargetaction="hide" onclick={() => runInput.click()}>
               <i aria-hidden="true" style="--icon:url(/icons/open.svg)"></i>Open run…
             </button>
@@ -294,19 +297,19 @@
               title="Save the displayed calculation to temporary files. Export to keep it.">
               <i aria-hidden="true" style="--icon:url(/icons/save.svg)"></i>Save run
             </button>
-          </div>
+          </svelte:element>
         </div>
         <div role="group" aria-label="Reference run">
           <button popovertarget="dyno-reference">Reference {@render chevron()}</button>
           <input hidden aria-label="Reference Dyno run" type="file" accept=".dyno" bind:this={referenceInput} onchange={()=>load(referenceInput,"reference")}/>
-          <div popover="auto" id="dyno-reference" bind:this={referenceMenu}>
+          <svelte:element this={popoverTag} popover="auto" id="dyno-reference" bind:this={referenceMenu} aria-label="Reference">
             <button popovertarget="dyno-reference" popovertargetaction="hide" disabled={!run}
               onclick={()=>{reference=run;referenceLabel=provenance;}}>Set as reference</button>
             <button popovertarget="dyno-reference" popovertargetaction="hide" onclick={()=>referenceInput.click()}>Load reference…</button>
             {#if reference}
-              <button onclick={()=>{referenceMenu.hidePopover();reference=undefined;}}>Clear reference</button>
+              <button onclick={()=>{hidePanel(referenceMenu);reference=undefined;}}>Clear reference</button>
             {/if}
-          </div>
+          </svelte:element>
         </div>
       </div>
     {/if}
@@ -319,6 +322,7 @@
 {#if message}<p role="status">{message}</p>{/if}
 {#if timing && timer}
   <p class="copyable">Elapsed time · {timed} · start {differenceLabel(timer.start_ms/1000,3)} s</p>
+  {#if timer.csv_warning}<p class="incomplete" role="status">{timer.csv_warning}</p>{/if}
   <p>Sample-based times · {timer.readings} readings · first recorded crossing
     {#if timer.missing} · {timer.missing} speed readings missing{/if}
   </p>
@@ -343,6 +347,7 @@
   </table>
 {:else if !timing && run}
   <p class="copyable">{provenance} · order {run.order}</p>
+  {#if run.csv_warning}<p class="incomplete" role="status">{run.csv_warning} · Review gaps before comparing runs.</p>{/if}
   <DynoGraph {run} {reference} label={referenceLabel}/>
 {:else if !capture && !busy && !error}
   <div class="empty">
@@ -390,12 +395,12 @@
     display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13em),1fr));
     gap:var(--space-2) var(--space-3);padding-block:var(--space-2)
   }
-  .files [role=group]:has(:popover-open)>button {border-color:var(--focus)}
+  .files [role=group]:has(:is(:popover-open,:global([open])))>button {border-color:var(--focus)}
   .files [popovertarget="dyno-runs"]:not([popovertargetaction]) {anchor-name:--runs}
   .files [popovertarget="dyno-reference"]:not([popovertargetaction]) {anchor-name:--reference}
   #dyno-runs {position-anchor:--runs}
   #dyno-reference {position-anchor:--reference}
-  [popover]:popover-open {
+  [popover]:is(:popover-open,:global([open])) {
     display:grid;position:fixed;margin:0;inset:var(--space-4) var(--space-4) auto auto;
     top:calc(anchor(bottom) + var(--space-1));right:anchor(right);position-try-fallbacks:flip-block;
     min-width:12em;max-height:calc(100dvh - var(--space-4));overflow:auto;

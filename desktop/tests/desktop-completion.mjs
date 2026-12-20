@@ -32,7 +32,7 @@ for (const font_size of [11,14]) {
       const panel=page.getByRole("dialog",{name:label.split(" Bimmer")[0]});
       if(label==="User Manual")await panel.getByRole("heading",{name:"Save and recover"}).waitFor();
       else {
-        await panel.getByText("0.2.0 Beta 1 · Rust Preview",{exact:true}).waitFor();
+        await panel.getByText("0.2.0 Beta 2 · Rust Preview",{exact:true}).waitFor();
         await panel.getByText(/GPL-3\.0-or-later/).waitFor();
         await page.screenshot({path:join(results,"about-"+scale+"-"+font_size+".png")});
       }

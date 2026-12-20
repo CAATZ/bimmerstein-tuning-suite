@@ -151,8 +151,8 @@ fn weights(
         .collect::<Result<Vec<_>, _>>()?;
     let first = xs[0];
     let span = xs[to - from] - first;
-    if span == 0. || xs.windows(2).any(|p| (p[1] - p[0]) * span <= 0.) {
-        return Err("Select strictly ordered breakpoints without repeated padding.".into());
+    if span == 0. || xs.windows(2).any(|p| (p[1] - p[0]) * span < 0.) {
+        return Err("Select ordered breakpoints with distinct endpoints.".into());
     }
     for x in &mut xs {
         *x = (*x - first) / span;

@@ -5,7 +5,7 @@
   import PreviewCopy from "./PreviewCopy.svelte";
 
   type Report = {
-    tables: { equal:string[],different:string[],missing:string[],right_only:string[],pairs:Record<string,[number,number,string]> };
+    tables?: { equal:string[],different:string[],missing:string[],right_only:string[],pairs:Record<string,[number,number,string]> };
     sizes: [number,number];
     different: number;
     first: number | null;
@@ -21,16 +21,20 @@
   let error = $state("");
 
   type ByteRow=[number,number|null,number|null];
+  type DiskReport=Report & {token:number;paths:[string,string];same:boolean;rows:ByteRow[]};
+  let disk=$state.raw<DiskReport>(), reversed=$state(false), pickerError=$state("");
+  const canPair=$derived(docs.length>=2);
   let filter=$state(""), group=$state("Parameters"), page=$state(0);
   let bytes=$state.raw<ByteRow[]>([]), offsets=$state([0]);
   let copyMenu=$state<ReturnType<typeof PreviewCopy>>();
   let cursor=$state(0);
-  const byteRows=$derived(bytes.map(([address,a,b])=>[hex(address),a==null?"—":hex(a,2),b==null?"—":hex(b,2)]));
+  const byte=(v:number|null)=>v==null?"—":hex(v,2);
+  const byteRows=$derived(bytes.map(([address,a,b])=>[hex(address),byte(reversed?b:a),byte(reversed?a:b)]));
   const byteRow=(i:number)=>byteRows[i].join("\t");
   let directory:HTMLElement;
-  const params=$derived({id:left,revision:docs[left].revision,source:right,sourceRevision:docs[right].revision});
+  const params=$derived(canPair?{id:left,revision:docs[left].revision,source:right,sourceRevision:docs[right].revision}:undefined);
   const rows=$derived.by(()=>{
-    if(!report || group==="Bytes")return [];
+    if(!report?.tables || group==="Bytes")return [];
     const {different,equal,missing,right_only,pairs}=report.tables;
     const diff=different.map(name=>({name,state:"≠",detail:pairs[name][2]}));
     const only=[...missing.map(name=>({name,state:"?",detail:"Left only"})),...right_only.map(name=>({name,state:"?",detail:"Right only"}))];
@@ -49,18 +53,20 @@
     if(directory)directory.scrollTop=0;
   }
   async function bytePage(index:number){
-    error="";
+    error=pickerError="";
     busy=true;
     try{
       if(index>page)offsets[index]=bytes.at(-1)![0]+1;
-      bytes=await invoke<ByteRow[]>("diff_bytes",{...params,start:offsets[index]});
+      const start=offsets[index];
+      bytes=disk?await invoke<ByteRow[]>("diff_raw_bytes",{token:disk.token,start})
+        :await invoke<ByteRow[]>("diff_bytes",{...params,start});
       cursor=0;
       page=index;
       directory.scrollTop=0;
     }catch(e){error=String(e);}finally{busy=false;}
   }
   function changeGroup(name:string){
-    error="";
+    error=pickerError="";
     group=name;
     reset();
     if(group==="Bytes")void bytePage(0);
@@ -72,12 +78,18 @@
     else {page+=n;directory.scrollTop=0;}
   }
 
+  function releaseDisk(){
+    if(disk)void invoke("close_raw_compare",{token:disk.token});
+    disk=undefined;
+  }
   function clear() {
-    group="Parameters";filter="";reset();bytes=[];
+    releaseDisk();
+    group="Parameters";filter="";reset();bytes=[];reversed=false;
     report = undefined;
-    error = "";
+    error = pickerError = "";
   }
   async function compare() {
+    if(!params)return;
     clear();
     busy = true;
     try {
@@ -88,9 +100,31 @@
       busy = false;
     }
   }
+  async function compareFiles(){
+    busy=true;
+    pickerError="";
+    try {
+      // Canceling either native picker leaves the current comparison intact.
+      const opened=await invoke<DiskReport|null>("open_raw_compare");
+      if(!opened)return;
+      reset();
+      group="Bytes";
+      filter=error="";
+      reversed=false;
+      cursor=0;
+      bytes=opened.rows;
+      disk=opened;
+      report=opened;
+    } catch(e) {
+      pickerError=String(e);
+    } finally {
+      busy=false;
+    }
+  }
   onMount(()=>{
     dialog.showModal();
-    void compare();
+    if(canPair)void compare();
+    return releaseDisk;
   });
 </script>
 
@@ -100,23 +134,40 @@
   {/each}
 {/snippet}
 
-<dialog bind:this={dialog} aria-label="Compare BINs" onclose={onClose}>
+<dialog bind:this={dialog} class:empty={!disk && !canPair} aria-label="Compare BINs" onclose={onClose} oncancel={e=>{if(busy)e.preventDefault();}}>
   <h2>Compare BINs</h2>
-  <div class="selectors">
-    <select aria-label="Left ROM" title={docs[left].path||docs[left].name} bind:value={left} disabled={busy} onchange={clear}>
-      {@render options()}
-    </select>
-    <button aria-label="Reverse ROMs" title="Reverse ROMs" disabled={busy} onclick={()=>{[left,right]=[right,left];void compare();}}>⇄</button>
-    <select aria-label="Right ROM" title={docs[right].path||docs[right].name} bind:value={right} disabled={busy} onchange={clear}>
-      {@render options()}
-    </select>
-    <button class:primary={!report || !!error} disabled={busy} onclick={compare}>Compare</button>
-  </div>
+  {#if disk}
+    {@const a=disk.paths[reversed?1:0]}
+    {@const b=disk.paths[reversed?0:1]}
+    <div class="selectors">
+      <bdi dir="rtl" title={a}><bdi>{a}</bdi></bdi>
+      <button aria-label="Reverse files" title="Reverse files" disabled={busy} onclick={()=>reversed=!reversed}>⇄</button>
+      <bdi dir="rtl" title={b}><bdi>{b}</bdi></bdi>
+      {#if canPair}<button disabled={busy} onclick={compare}>Open ROMs</button>{/if}
+    </div>
+  {:else if canPair}
+    <div class="selectors">
+      <select aria-label="Left ROM" title={docs[left].path||docs[left].name} bind:value={left} disabled={busy} onchange={clear}>
+        {@render options()}
+      </select>
+      <button aria-label="Reverse ROMs" title="Reverse ROMs" disabled={busy} onclick={()=>{[left,right]=[right,left];void compare();}}>⇄</button>
+      <select aria-label="Right ROM" title={docs[right].path||docs[right].name} bind:value={right} disabled={busy} onchange={clear}>
+        {@render options()}
+      </select>
+      <button class:primary={!report || !!error} disabled={busy} onclick={compare}>Compare</button>
+    </div>
+  {:else}
+    <p>Compare the bytes in two files from disk. No definitions are required.</p>
+  {/if}
   <div class="filter">
-    <select aria-label="Compare by" disabled={busy||!report} value={group} onchange={e=>changeGroup(e.currentTarget.value)}>
-      {#each ["Parameters","Differences","One side","Bytes"] as category}<option>{category}</option>{/each}
-    </select>
-    {#if !showBytes}<input type="search" aria-label="Find comparison" placeholder="Filter parameters…" bind:value={filter} oninput={reset}/>{/if}
+    {#if disk}
+      <small>Disk files · Read-only snapshots</small>
+    {:else if canPair}
+      <select aria-label="Compare by" disabled={busy||!report} value={group} onchange={e=>changeGroup(e.currentTarget.value)}>
+        {#each ["Parameters","Differences","One side","Bytes"] as category}<option>{category}</option>{/each}
+      </select>
+      {#if !showBytes}<input type="search" aria-label="Find comparison" placeholder="Filter parameters…" bind:value={filter} oninput={reset}/>{/if}
+    {/if}
     {#if pages>1 && !error}
       <button aria-label="Previous page" disabled={busy||page===0} onclick={()=>next(-1)}>‹</button>
       <small>{page+1}/{pages}</small>
@@ -126,7 +177,7 @@
   <section bind:this={directory} aria-label="Table comparison" aria-busy={busy}>
     {#if report}
       {#if showBytes && error}
-        <p>Byte differences are unavailable. Choose Compare to try again.</p>
+        <p>Byte differences are unavailable. {disk?"Choose both files again.":"Choose Compare to try again."}</p>
       {:else if showBytes}
         <table role="grid" aria-readonly="true" aria-label="Byte differences"
           oncontextmenu={e=>copyMenu?.context(e)} onkeydown={e=>copyMenu?.keys(e)}>
@@ -138,7 +189,7 @@
             {/each}</tr>
             {:else}<tr><td colspan="3">{busy?"Comparing…":report.different?"No differences on this page":"Identical bytes"}</td></tr>{/each}</tbody>
         </table>
-      {:else}
+      {:else if report.tables}
         {#each rows.slice(page*64,(page+1)*64) as item}
           {@const match=report.tables.pairs[item.name]}
           <button class="parameter" disabled={busy || !match || left===right} title={left===right?"Choose two different BINs to pair tables":match?"Pair tables · "+item.name:item.detail}
@@ -151,38 +202,48 @@
     {/if}
   </section>
   <div class="counts" role="status">
-    {#if left===right}<strong>Same BIN selected on both sides</strong>{/if}
+    {#if disk?disk.same:canPair&&left===right}<strong>Same BIN selected on both sides</strong>{/if}
     {#if report}
-      {@const {different, missing, equal, right_only} = report.tables}
-      <div>{equal.length} equal, {different.length} different, {missing.length} left only, {right_only.length} right only</div>
-      <div class="bytes" title="Current bytes at the same file offsets, including unsaved edits">
-        {report.sizes[0]} vs {report.sizes[1]} bytes · {report.different} differing bytes across {report.blocks} contiguous ranges
+      {#if report.tables}
+        {@const {different, missing, equal, right_only} = report.tables}
+        <div>{equal.length} equal, {different.length} different, {missing.length} left only, {right_only.length} right only</div>
+      {/if}
+      <div class="bytes">
+        {disk?"":"Open ROMs including edits · "}{report.sizes[reversed?1:0]} vs {report.sizes[reversed?0:1]} bytes · {report.different} differing {report.different===1?"byte":"bytes"} across {report.blocks} contiguous {report.blocks===1?"range":"ranges"}
         {#if report.first!==null && report.last!==null}
           <div>First at {hex(report.first)} · Last at {hex(report.last)}</div>
         {/if}
       </div>
     {/if}
-    {#if error}<span role="alert" class="different">{error}</span>
+    {#if error||pickerError}<span role="alert" class="different">{error||pickerError}</span>
     {:else if busy}Comparing…
-    {:else if !report}Choose Compare to review the selected BINs.{/if}
+    {:else if !report && canPair}Choose Compare to review the selected BINs.
+    {:else if !report}Choose the left file, then the right file.{/if}
   </div>
   <div class="actions">
+    <button class="browse" class:primary={!canPair&&!disk} disabled={busy} title="Compare two files from disk without opening ROMs" onclick={compareFiles}>Compare files…</button>
     {#if showBytes && !busy && !error && bytes.length}
       <PreviewCopy bind:this={copyMenu} label="Byte copy commands" row={byteRow}
         whole={()=>["File offset\tLeft\tRight",...byteRows.map((_,i)=>byteRow(i))].join("\n")}/>
     {/if}
-    <button onclick={()=>dialog.close()}>Close</button>
+    <button disabled={busy} onclick={()=>dialog.close()}>Close</button>
   </div>
 </dialog>
 
 <style>
   dialog {width:52em;max-width:96vw;max-height:94dvh}
   dialog[open] {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(2em,1fr) auto auto}
+  dialog.empty[open] {width:30em;grid-template-rows:auto auto auto auto}
+  .empty .filter,.empty section {display:none}
+  .empty .counts {margin:0;min-height:0}
+  .empty h2 {display:block}
   .selectors {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;align-items:center;gap:var(--space-2);margin:var(--space-3) 0}
   .filter,.parameter{display:flex;align-items:center;gap:var(--space-2)}
   .filter{margin-bottom:var(--space-2)}
   button,select,input{min-height:var(--control-sm)}
   .selectors button,.filter button{min-width:var(--control-sm)}
+  .selectors bdi[title]{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
+  .browse{margin-right:auto}
   input{min-width:0;flex:1;padding:var(--space-1) var(--space-2);background:var(--bg);color:var(--text);border:1px solid var(--line);font:inherit}
   .parameter{width:100%;justify-content:space-between;background:none;border:0;border-radius:4px;text-align:left}
   .parameter span{white-space:normal;overflow-wrap:anywhere}

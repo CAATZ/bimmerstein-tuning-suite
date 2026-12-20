@@ -4,7 +4,13 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Donors {
     files: Vec<Rom>,
-    pending: Option<(PathBuf, Vec<catalog::Choice>)>,
+    pending: Option<PendingDonor>,
+}
+
+struct PendingDonor {
+    path: PathBuf,
+    options: Vec<catalog::Choice>,
+    matches: bool,
 }
 
 #[derive(Serialize)]
@@ -17,6 +23,7 @@ pub enum OpenedDonor {
     },
     Choose {
         choices: Vec<String>,
+        matches: bool,
     },
 }
 
@@ -105,13 +112,35 @@ impl Session {
         let bytes = files::read(image)?;
         match catalog::resolve(paths, &bytes)? {
             catalog::Selection::Auto(definition) => self.add_donor(image, bytes, definition),
-            catalog::Selection::Choose(options, true) => {
+            catalog::Selection::Choose(mut options, matches) => {
+                if !matches {
+                    // The main catalog also offers forced XML choices. Donor
+                    // browse only offers explicitly selectable, in-bounds XDFs.
+                    options.retain_mut(|choice| {
+                        if !files::is_xdf(&choice.path) {
+                            return false;
+                        }
+                        let Ok(files::Definition::Xdf(def, path)) = choice.select() else {
+                            return false;
+                        };
+                        if def.internal_id().is_some() || def.validate_image(&bytes, true).is_err()
+                        {
+                            return false;
+                        }
+                        choice.label = format!("Generic XDF · {} — {}", def.title, path.display());
+                        true
+                    });
+                    if options.is_empty() {
+                        return Err("No definition matches this donor BIN.".into());
+                    }
+                }
                 let choices = options.iter().map(|c| c.label.clone()).collect();
-                self.donors.pending = Some((image.to_owned(), options));
-                Ok(OpenedDonor::Choose { choices })
-            }
-            catalog::Selection::Choose(_, false) => {
-                Err("No definition matches this donor BIN.".into())
+                self.donors.pending = Some(PendingDonor {
+                    path: image.to_owned(),
+                    options,
+                    matches,
+                });
+                Ok(OpenedDonor::Choose { choices, matches })
             }
         }
     }
@@ -140,20 +169,21 @@ impl Session {
     }
 
     pub fn choose_donor(&mut self, index: usize) -> Result<OpenedDonor, String> {
-        let (path, options) = self
+        let pending = self
             .donors
             .pending
             .as_ref()
             .ok_or("Open a donor BIN first.")?;
-        let selected = options
+        let selected = pending
+            .options
             .get(index)
             .ok_or("Choose a matching definition.")?
             .select()?;
-        let bytes = files::read(path)?;
+        let bytes = files::read(&pending.path)?;
         if let files::Definition::Xdf(def, _) = &selected {
-            def.validate_image(&bytes, false)?;
+            def.validate_image(&bytes, !pending.matches)?;
         }
-        let path = path.clone();
+        let path = pending.path.clone();
         let loaded = self.add_donor(&path, bytes, selected)?;
         self.donors.pending = None;
         Ok(loaded)
@@ -255,6 +285,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn generic_donor_xdf_requires_an_explicit_choice_and_rechecks_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("target.bin");
+        let donor = dir.path().join("source.bin");
+        fs::write(&image, [0, 0, 10, 0]).unwrap();
+        fs::write(&donor, [0, 0, 25, 0]).unwrap();
+        let paths = [
+            "generic.xdf",
+            "wrong-size.xdf",
+            "wrong-id.xml",
+            "out-of-bounds.xdf",
+        ]
+        .map(|file| dir.path().join(file));
+        let xdf = r#"<XDFFORMAT><XDFHEADER><deftitle>Generic</deftitle>
+          <REGION type="0xFFFFFFFF" size="4"/></XDFHEADER>
+          <XDFCONSTANT><title>Gain</title><EMBEDDEDDATA mmedaddress="2" mmedelementsizebits="8"/>
+          </XDFCONSTANT></XDFFORMAT>"#;
+        fs::write(&paths[0], xdf).unwrap();
+        fs::write(&paths[1], xdf.replace("size=\"4\"", "size=\"8\"")).unwrap();
+        fs::write(
+            &paths[2],
+            r#"<rom><romid><xmlid>TEST</xmlid><internalidaddress>0</internalidaddress>
+          <internalidstring>OK</internalidstring></romid>
+          <table name="Gain" type="1D" storageaddress="2"/></rom>"#,
+        )
+        .unwrap();
+        fs::write(&paths[3], xdf.replace("address=\"2\"", "address=\"8\"")).unwrap();
+        let mut session = Session::empty(dir.path());
+        session.load(&paths[0], &image, None, None, None).unwrap();
+        assert!(session.open_donor(0, &paths[1..], &donor).is_err());
+        let OpenedDonor::Choose {
+            choices,
+            matches: false,
+        } = session.open_donor(0, &paths, &donor).unwrap()
+        else {
+            panic!("a generic XDF must never open automatically")
+        };
+        assert_eq!(choices.len(), 1);
+        assert!(choices[0].contains("generic.xdf"));
+        assert!(session.donors.files.is_empty());
+        fs::write(&donor, [0, 1]).unwrap();
+        assert!(session.choose_donor(0).is_err());
+        assert!(session.donors.files.is_empty());
+        fs::write(&donor, [0, 0, 25, 0]).unwrap();
+        let OpenedDonor::Loaded { file, .. } = session.choose_donor(0).unwrap() else {
+            panic!("expected a loaded donor")
+        };
+        assert_eq!(session.donors.files[file].doc.bytes(), &[0, 0, 25, 0]);
+        assert_eq!(session.documents().unwrap().len(), 1);
+        assert!(!session.roms[0].doc.dirty());
+    }
+
+    #[test]
     fn ambiguous_donor_uses_the_chosen_xdf_and_allows_retry() {
         let dir = tempfile::tempdir().unwrap();
         let paths = ["stock", "custom"].map(|name| {
@@ -285,7 +368,11 @@ mod tests {
         fs::write(&donor, &bytes).unwrap();
         let mut session = Session::empty(dir.path());
         session.load(&paths[0], &image, None, None, None).unwrap();
-        let OpenedDonor::Choose { choices } = session.open_donor(0, &paths, &donor).unwrap() else {
+        let OpenedDonor::Choose {
+            choices,
+            matches: true,
+        } = session.open_donor(0, &paths, &donor).unwrap()
+        else {
             panic!("the two matching definitions must remain distinct")
         };
         assert_eq!(choices.len(), 2);

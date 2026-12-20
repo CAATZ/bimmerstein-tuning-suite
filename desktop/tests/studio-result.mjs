@@ -58,10 +58,13 @@ await runPilot(async (page,dir)=>{
   await waitValue(0,"-12.00");
   assert.equal(await cell(0).getAttribute("data-change"),"increase");
   await enter("99999");
-  await dialog.getByRole("alert").waitFor();
+  await waitValue(0,"167.25");
+  await button("1 limited").waitFor();
+  assert.ok(await apply.isEnabled());
+  await button("Undo").click();
   await waitValue(0,"-12.00");
-  assert.ok(await apply.isDisabled());
-  assert.equal(await input.inputValue(),"99999");
+  await button("1 limited").waitFor({state:"hidden"});
+  await cell(0).press("F2");
   await input.fill("invalid");
   await input.press("Enter");
   await dialog.getByRole("alert").waitFor();
@@ -98,8 +101,8 @@ await runPilot(async (page,dir)=>{
   await choice("Keep editing");
   await button("Source").click();
   await enter("99999");
-  await dialog.getByRole("alert").waitFor();
-  await key("Escape");
+  await choice("Keep editing");
+  await input.press("Escape");
   await enter("-9");
   await choice("Keep editing");
   assert.equal(await input.inputValue(),"-9");

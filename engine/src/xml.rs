@@ -158,9 +158,26 @@ fn map_ms41_field(field: &mut Field, count: usize) {
     field.address = ms41_offset(field.address);
 }
 
+/// Absence of a declared method is distinct from a declared method we cannot
+/// verify. The latter is suitable only for inspecting a matched image.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChecksumSupport {
+    Method(Option<Family>),
+    Inspection(String),
+}
+
 impl Definition {
     /// Identity and frame must agree before enabling any correction.
     pub fn checksum_family(&self, image: &[u8]) -> Result<Option<Family>> {
+        match self.checksum_support(image)? {
+            ChecksumSupport::Method(family) => Ok(family),
+            ChecksumSupport::Inspection(method) => Err(format!(
+                "Unsupported checksum method {method} for this image."
+            )),
+        }
+    }
+
+    pub fn checksum_support(&self, image: &[u8]) -> Result<ChecksumSupport> {
         if !self.compatible(image, true) {
             return Err("Incompatible image identifier or size.".into());
         }
@@ -170,22 +187,20 @@ impl Definition {
             checksum::detect(image)
         };
         let Some(method) = self.checksum.as_deref() else {
-            return Ok(family);
+            return Ok(ChecksumSupport::Method(family));
         };
-        let declared = match method.to_ascii_lowercase().as_str() {
+        let declared = match method.trim().to_ascii_lowercase().as_str() {
             "ms41" if matches!(image.len(), 0x6000 | 0x40000) => Family::Ms41,
+            "ms41" => return Err("Declared MS41 checksum conflicts with the image size.".into()),
             "ms42" => Family::Ms42,
             "ms43" => Family::Ms43,
-            _ => {
-                return Err(format!(
-                    "Unsupported checksum method {method} for this image."
-                ));
-            }
+            _ if self.matches(image) => return Ok(ChecksumSupport::Inspection(method.to_owned())),
+            _ => return Err("An unsupported checksum requires a matching image identifier for read-only inspection.".into()),
         };
         if declared != Family::Ms41 && family != Some(declared) {
             return Err("Declared checksum family conflicts with the image.".into());
         }
-        Ok(Some(declared))
+        Ok(ChecksumSupport::Method(Some(declared)))
     }
 
     pub fn is_ms41(&self) -> bool {

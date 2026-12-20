@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {hidePanel,popoverTag,showPanel} from "./popovers";
   import {layoutLabel} from "./layout";
   import StepButtons from "./StepButtons.svelte";
   import type { Operation, View } from "./document";
@@ -25,7 +26,7 @@
   let operand = $state("");
   let zeroDivisor = $state(false);
   let mathError=$state("");
-  let mathBox=$state<HTMLDivElement>();
+  let mathBox=$state<HTMLElement>();
   const operations = [
     ["+", "add", "Add"], ["−", "subtract", "Subtract"],
     ["×", "multiply", "Multiply"], ["÷", "divide", "Divide"],
@@ -37,7 +38,7 @@
     mathError="";
     if(!input.trim()){mathError=op==="set"?"Enter a value.":"Enter a math operand.";return;}
     if (op==="set") {
-      mathBox?.hidePopover();
+      hidePanel(mathBox);
       transform(op,input);
       return;
     }
@@ -45,7 +46,7 @@
     zeroDivisor = op === "divide" && Number(input) === 0;
     if(zeroDivisor)mathError="Cannot divide by zero.";
     if (!zeroDivisor) {
-      mathBox?.hidePopover();
+      hidePanel(mathBox);
       transform(op, sign * Number(input));
     }
   }
@@ -53,7 +54,7 @@
     if(!canEdit)return;
     apply("multiply",operand);
     if(mathError && mathBox){
-      mathBox.showPopover();
+      showPanel(mathBox);
       mathBox.querySelector<HTMLInputElement>(".operand")?.focus();
     }
   }
@@ -69,9 +70,9 @@
 
 <div class="row" role="toolbar" aria-label="Editor">
   {@render action("Open", "open", "Open ROM (Ctrl+O)", !editable)}
-  {@render action("Save", "save", target ? "Save " + target.name + " (Ctrl+S)" : "Save (Ctrl+S)", busy || !target || target.reference)}
+  {@render action("Save", "save", target ? "Save " + target.name + " (Ctrl+S)" : "Save (Ctrl+S)", busy || !target || target.reference || target.read_only)}
   {#if target}<strong class="save-to" title={"Ctrl+S · "+(target.path||target.name)} aria-label={"Save target "+target.name}>
-    <small>{target.reference?"Reference":"Save"}</small> <bdi>{target.name}</bdi><span class="dirty" class:visible={target.dirty} aria-hidden="true">●</span>
+    <small>{target.read_only?"Read only":target.reference?"Reference":"Save"}</small> <bdi>{target.name}</bdi><span class="dirty" class:visible={target.dirty} aria-hidden="true">●</span>
   </strong>{/if}
   {@render action("Close", "close", "Close selected file", busy || !target)}
   {@render action("Reload", "refresh", "Reload from disk (F5)", busy || !target)}
@@ -110,9 +111,9 @@
     <button class="math-toggle" popovertarget="table-math" aria-label="Set / Math…" title="Set value and math operations" disabled={!canEdit}>
       <i style:--icon="url('/icons/adjust.svg')"></i><span class="caption">Set / Math…</span>
     </button>
-    <div popover="auto" id="table-math" bind:this={mathBox} role="group" aria-label="Selection math">
+    <svelte:element this={popoverTag} popover="auto" id="table-math" bind:this={mathBox} role="group" aria-label="Selection math">
       {@render mathActions()}
-    </div>
+    </svelte:element>
   {:else}
     {@render mathActions()}
   {/if}
@@ -174,7 +175,7 @@
     .edits {padding-block:var(--space-2)}
   }
   .math-toggle i {display:none}
-  #table-math:popover-open {
+  #table-math:is(:popover-open,:global([open])) {
     display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);width:min(23em,92vw);
     background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;
     padding:var(--space-3);max-height:80vh;overflow:auto

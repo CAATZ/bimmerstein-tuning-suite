@@ -68,6 +68,8 @@ impl Default for Settings {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Run {
+    #[serde(default)]
+    pub csv_warning: Option<String>,
     pub units: Units,
     pub order: usize,
     pub points: Vec<[f64; 3]>,
@@ -77,6 +79,7 @@ pub struct Run {
 
 #[derive(Debug, Serialize, Default)]
 pub struct Timer {
+    pub csv_warning: Option<String>,
     pub splits: BTreeMap<u16, (f64, f64)>,
     pub zero_to_sixty_s: Option<f64>,
     pub start_mph: f64,
@@ -182,7 +185,18 @@ impl Run {
 }
 
 pub fn elapsed(csv: &str, kmh: bool) -> Result<Timer, String> {
-    elapsed_inputs(formats::samples(csv, Analysis::Et)?, kmh)
+    let (samples, warning) = formats::samples(csv, Analysis::Et)?;
+    let mut timer = elapsed_inputs(samples, kmh).map_err(|e| with_warning(e, &warning))?;
+    timer.csv_warning = warning;
+    Ok(timer)
+}
+
+fn with_warning(error: String, warning: &Option<String>) -> String {
+    if let Some(warning) = warning {
+        format!("{error} {warning}")
+    } else {
+        error
+    }
 }
 
 type ToMph = fn(f64) -> f64;
@@ -379,7 +393,10 @@ fn match_polyfit_rank(r: &[[f64; 20]; 20], b: &mut [f64; 20], order: usize, samp
 }
 
 pub fn calculate(csv: &str, car: &Profile, s: &Settings) -> Result<Run, String> {
-    calculate_inputs(formats::samples(csv, Analysis::Power)?, car, s)
+    let (samples, warning) = formats::samples(csv, Analysis::Power)?;
+    let mut run = calculate_inputs(samples, car, s).map_err(|e| with_warning(e, &warning))?;
+    run.csv_warning = warning;
+    Ok(run)
 }
 
 pub(crate) fn validate_power_units(rpm: &str, throttle: &str) -> Result<(), String> {
@@ -455,9 +472,15 @@ fn calculate_inputs(
         }
     }
     if pull.len() <= s.order {
-        return Err(
-            "Too few full-throttle samples. Check Engine Speed (P8) and Throttle (P13).".into(),
-        );
+        return Err(if pull.len() >= 2 {
+            format!(
+                "Too few full-throttle samples. {} readings support smoothing order {} or lower.",
+                pull.len(),
+                pull.len() - 1
+            )
+        } else {
+            "Too few full-throttle samples. Check Engine Speed (P8) and Throttle (P13).".into()
+        });
     }
     let duration = pull[pull.len() - 1].0 - pull[0].0;
     if !(0.0..=MAX_PULL_MS).contains(&duration) || duration == 0. {
@@ -500,6 +523,7 @@ fn calculate_inputs(
         return Err("No evaluated points inside the RPM range.".into());
     }
     Ok(Run {
+        csv_warning: None,
         units: Units::Imperial,
         order: s.order,
         points,

@@ -7,7 +7,7 @@ mod definition;
 mod profile;
 mod replay;
 mod source;
-pub(crate) use source::{column, time_column};
+pub(crate) use source::{CsvReadings, column, time_column};
 mod transport;
 use csv_log::Recorder;
 use definition::Channel;

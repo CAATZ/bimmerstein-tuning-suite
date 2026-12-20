@@ -142,6 +142,8 @@ await runPilot(async page=>{
   await settings.getByLabel("Trigger channel").selectOption("P8");
   for(const [width,height] of [[1280,800],[540,390]]){
     await cdp.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:scale,mobile:false});
+    // Measure the anchored popover after WebView has painted the resized viewport.
+    await logger.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const box=await settings.boundingBox(), opener=await bounds("Recording options");
     assert.ok(box.x>=0 && box.y>=0 && Math.abs(box.x+box.width-opener.x-opener.width)<1 &&
       Math.abs(box.y+box.height-opener.y+4)<1,"Recording options stay above the button "+JSON.stringify({box,opener}));

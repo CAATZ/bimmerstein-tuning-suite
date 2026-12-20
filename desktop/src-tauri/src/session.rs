@@ -2,6 +2,7 @@
 #[path = "../../../tests/parity/cal1.rs"]
 mod cal1;
 pub mod imports;
+pub mod raw_compare;
 #[path = "../../../tests/parity/workspace.rs"]
 mod workspace;
 
@@ -173,6 +174,7 @@ pub struct View {
     range: String,
     raw_range: String,
     reference: bool,
+    read_only: bool,
     external: bool,
     path: String,
     needs_reference: bool,
@@ -491,6 +493,7 @@ impl Rom {
             undo_depth: self.doc.undo_depth(),
             can_undo: self.doc.can_undo(),
             reference: self.reference,
+            read_only: self.source.as_ref().is_some_and(Source::read_only),
             external: self.source.is_some(),
             path: self
                 .source
@@ -684,6 +687,8 @@ pub struct StudioOperation {
 
 #[derive(Serialize)]
 pub struct RevisedPreview {
+    limited: Vec<analysis::LimitedCell>,
+    changed_cells: Vec<usize>,
     token: u64,
     values: Vec<f64>,
     changed: usize,
@@ -907,6 +912,13 @@ impl Session {
         })
     }
 
+    pub fn ensure_saved_for_install(&self) -> Result<(), String> {
+        if self.roms.iter().any(|rom| rom.doc.dirty()) {
+            return Err("Save or resolve the remaining ROM edits before installing.".into());
+        }
+        Ok(())
+    }
+
     pub fn documents(&self) -> Result<Vec<View>, String> {
         self.roms
             .iter()
@@ -1065,6 +1077,9 @@ impl Session {
                 .filter(|r| r.revision == revision)
                 .and_then(|r| r.source.as_ref())
                 .ok_or("The ROM changed while choosing a definition.")?;
+            if previous.read_only() && !source.read_only() {
+                return Err("Read-only inspection changed. Reopen the image to edit it.".into());
+            }
             source.restore_reference(&doc, previous);
             source.number = previous.number;
             (id, revision + 1)
@@ -1422,6 +1437,7 @@ impl Session {
                 return Ok(analysis::Output {
                     values: checked.values,
                     marked: checked.marked,
+                    limited: checked.limited,
                 });
             }
             analysis::source_review(
@@ -1447,6 +1463,8 @@ impl Session {
         let updated = RevisedPreview {
             token: token + 1,
             values: p.values.clone(),
+            limited: p.limited.clone(),
+            changed_cells: p.changed_cells.clone(),
             changed: p.changed,
             can_undo: p.can_undo(),
             can_redo: p.can_redo(),
@@ -1501,11 +1519,7 @@ impl Session {
     ) -> Result<Vec<ByteDiff>, String> {
         let a = self.compared_rom(id, revision)?.doc.bytes();
         let b = self.compared_rom(source, source_revision)?.doc.bytes();
-        Ok((start..a.len().max(b.len()))
-            .filter(|&i| a.get(i) != b.get(i))
-            .take(128)
-            .map(|i| (i, a.get(i).copied(), b.get(i).copied()))
-            .collect())
+        Ok(raw_compare::page(a, b, start))
     }
 
     pub fn compare_images(
@@ -2251,7 +2265,7 @@ mod tests {
             );
         }
         let invalid = ResultAction::Edit {
-            changes: vec![(0, 999.)],
+            changes: vec![(0, f64::NAN)],
         };
         assert!(
             session
@@ -2264,7 +2278,7 @@ mod tests {
                 .is_err()
         );
         session.discard_preview(first);
-        request.source = vec![999.; 4];
+        request.source = vec![f64::INFINITY; 4];
         assert!(session.preview(0, 0, "Ignition", &request).is_err());
         let padding = session
             .preview(
@@ -2292,6 +2306,30 @@ mod tests {
             .revise_preview(0, 0, "Ignition", undone.token, ResultAction::Redo)
             .unwrap();
         assert_eq!(redone.values, edited.values);
+        let capped = session
+            .revise_preview(
+                0,
+                0,
+                "Ignition",
+                redone.token,
+                ResultAction::Edit {
+                    changes: vec![(0, 999.)],
+                },
+            )
+            .unwrap();
+        assert_eq!(capped.values[0], 167.25);
+        assert_eq!(capped.limited.len(), 1);
+        assert_eq!(capped.limited[0].requested, 999.);
+        assert_eq!(capped.limited[0].stored, 167.25);
+        let restored = session
+            .revise_preview(0, 0, "Ignition", capped.token, ResultAction::Undo)
+            .unwrap();
+        assert_eq!(restored.values, edited.values);
+        assert!(restored.limited.is_empty());
+        request.source = vec![999.; 4];
+        let restricted = session.preview(0, 0, "Ignition", &request).unwrap();
+        assert_eq!(restricted.preview.values, [167.25; 4]);
+        assert_eq!(restricted.preview.limited.len(), 4);
         request.source = vec![0.; 4];
         let next = session.preview(0, 0, "Ignition", &request).unwrap();
         for token in [redone.token, next.token] {
@@ -3389,6 +3427,32 @@ mod tests {
             fs::read(dir.path().join("cal1b.bin")).unwrap(),
             cal1::image(true)
         );
+    }
+
+    #[test]
+    fn update_guard_preserves_unsaved_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new(dir.path()).unwrap();
+        session.ensure_saved_for_install().unwrap();
+        let before = fs::read(dir.path().join("cal1.bin")).unwrap();
+        session
+            .run(
+                0,
+                0,
+                "Ignition",
+                Action::Edit {
+                    draft: Draft {
+                        selection: None,
+                        raw: false,
+                        row: Some(1),
+                        col: Some(0),
+                        text: "6".into(),
+                    },
+                },
+            )
+            .unwrap();
+        assert!(session.ensure_saved_for_install().is_err());
+        assert_eq!(fs::read(dir.path().join("cal1.bin")).unwrap(), before);
     }
 
     #[test]

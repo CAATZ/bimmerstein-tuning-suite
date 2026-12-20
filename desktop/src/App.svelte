@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {openPopover} from "./popovers";
   import { dockSizes, paletteNames, paletteLabel, setTheme } from "./theme";
   import { onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
@@ -11,6 +12,11 @@
   import MafTransfers from "./MafTransfers.svelte";
   import Commands from "./Commands.svelte";
   import MenuBar from "./MenuBar.svelte";
+  import Updates from "./Updates.svelte";
+  let updates:ReturnType<typeof Updates>;
+  let updateAvailable=$state(false);
+  let skipBox:HTMLDialogElement,installBox:HTMLDialogElement;
+  let skipReason=$state("");
   import CorrectionReview from "./CorrectionReview.svelte";
   import BitEditor from "./BitEditor.svelte";
   import SwitchEditor from "./SwitchEditor.svelte";
@@ -318,24 +324,39 @@
     if(dialog)dialog.addEventListener("close",()=>dropQueued=true,{once:true});
     else void openImage(true,true);
   });
-  async function saveFiles(ids:number[],exit=false){
+  async function continueSaving(){
+    skipBox.returnValue="stop";
+    return new Promise<boolean>(resolve=>{
+      skipBox.addEventListener("close",()=>resolve(skipBox.returnValue==="skip"),{once:true});
+      skipBox.showModal();
+    });
+  }
+  async function saveFiles(ids:number[],exit=false,install=false){
     if(busy)return;
     if(draft!==null && ids.includes(shown) && !await commitDraft())return;
     const previous=selected;
-    let count=0;
-    for(const id of ids){
+    let count=0,skipped=0;
+    for(const [position,id] of ids.entries()){
       if(!docs[id]?.dirty || docs[id].reference)continue;
       selected=id;
       if(!await save(undefined,false,false,true)){
         status="Saved "+count+" · Stopped at "+docs[id].name;
+        if(!install && position+1<ids.length){
+          skipReason=docs[id].name+" · "+(error||"Save cancelled");
+          if(await continueSaving()){
+            skipped++;
+            error="";
+            continue;
+          }
+        }
         if(error)error=status+" · "+error;
         return;
       }
       count++;
     }
     selected=previous;
-    status="Saved "+count+" ROM"+(count===1?"":"s");
-    if(exit)await finish();
+    status="Saved "+count+" ROM"+(count===1?"":"s")+(skipped?" · "+skipped+" skipped and still open":"");
+    if(exit&&!skipped)await finish(install);
   }
   async function saveAndClose(){
     closeRomBox.close();
@@ -798,9 +819,9 @@
         {name:"Definition Manager…",separator:true,run:()=>definitions.show(),disabled:busy},
         {name:"MAF Transfer Functions…",icon:"maf",run:()=>managingMaf=true,disabled:busy},
         {name:"Open with options…",run:()=>commands?.show("Open"),disabled:!editable},
-        {name:"Save",separator:true,icon:"save",run:()=>save(),key:"Ctrl+S",disabled:busy||!target||target.reference},
-        {name:"Save As…",run:saveAs,key:"Ctrl+Shift+S",disabled:busy||!target||target.reference},
-        {name:"Save Copy As…",run:()=>save(undefined,true,true),disabled:busy||!target?.external||target.reference},
+        {name:"Save",separator:true,icon:"save",run:()=>save(),key:"Ctrl+S",disabled:busy||!target||target.reference||target.read_only},
+        {name:"Save As…",run:saveAs,key:"Ctrl+Shift+S",disabled:busy||!target||target.reference||target.read_only},
+        {name:"Save Copy As…",run:()=>save(undefined,true,true),disabled:busy||!target?.external||target.reference||target.read_only},
         {name:"Save All",run:()=>saveFiles(savable.map(d=>d.id)),disabled:busy||!savable.length},
         {name:"Close ROM",separator:true,icon:"close",key:"Ctrl+W",run:requestCloseRom,disabled:busy||!target},
         {name:"Reopen",icon:"refresh",run:requestReload,key:"F5",disabled:!target||busy},
@@ -822,7 +843,7 @@
       ],
       Compare:[
         ...compareItems(),
-        {name:"Compare BINs…",separator:true,hint:"Compare tables and bytes in two open BINs, including unsaved edits",run:()=>comparingImages=true,disabled:!editable||docs.length<2},
+        {name:"Compare BINs…",separator:true,hint:"Compare open ROMs or inspect bytes in two files on disk",run:()=>comparingImages=true,disabled:!editable},
         {name:compared?"Unpair windows":"Pair matching tables",icon:"compare",hint:compared?"Return to the previous layout":"Show the active table beside its match in another BIN",run:toggleCompare,disabled:!editable||(!compared&&!other)}
       ],
       Logger:[{name:"Open logger",icon:"logger",key:"Ctrl+L",run:()=>invoke("show_logger").catch(e=>error=String(e))}],
@@ -873,6 +894,7 @@
           disabled:busy,run:()=>w.chart?raiseChart(w.tab):activate(i)}))
       ],
       Help:[
+        {name:"Software updates…",hint:"Check for updates and review release notes",run:()=>updates.open()},
         {name:"User Manual",run:()=>commands?.show("User Manual")},
         {name:"Keyboard Shortcuts",key:"F1",run:()=>commands?.show("Keyboard Shortcuts")},
         {name:"About BimmerStein Tuning Suite",run:()=>commands?.show("About")},
@@ -930,14 +952,14 @@
     }catch(e){error=String(e);}finally{busy=false;}
   }
 
-  let checkingClose=false;
+  let checkingClose=$state(false);
   async function requestClose() {
     if (busy) { error="Finish the current operation before closing."; return; }
     if(analysis){studioDialog?.requestExit();return;}
     if(bitsDialog && !bitsDialog.canLeave())return;
     if(transfersDialog && !transfersDialog.canLeave())return;
     if(pinned && !pinSheet?.canLeave())return;
-    if(closeBox.open || checkingClose)return;
+    if(closeBox.open || skipBox.open || installBox.open || checkingClose)return;
     checkingClose=true;
     try{closingRecording=await invoke<boolean>("recording_active");}
     catch(e){error=String(e);return;}
@@ -950,8 +972,25 @@
     }
     else void finish();
   }
-  async function finish() {
-    try { await saving; await invoke("finish"); } catch(e) { error = String(e); }
+  async function requestInstall(){
+    if(busy || checkingClose || document.querySelector("dialog[open]")){
+      error="Finish the current operation before installing.";return;
+    }
+    if(unsaved.length || draft!==null){
+      installBox.showModal();
+      return;
+    }
+    await finish(true);
+  }
+  async function finish(install=false) {
+    try {
+      await saving;
+      if(install && (busy || draft!==null || unsaved.length || document.querySelector("dialog[open]"))){
+        error="Resolve the remaining edits before installing.";return;
+      }
+      if(install){busy=true;activity="Verifying update before closing…";}
+      await invoke("finish",{install});
+    } catch(e) { if(install){busy=false;activity="";} error = String(e); }
   }
 
   onMount(() => {
@@ -1665,12 +1704,14 @@
   }
 
   async function saveAs(){
+    if(target?.read_only)return;
     if(target?.external)return save(undefined,true);
     if(selected===shown && draft!==null && !await commitDraft())return;
     if(target && !target.reference)dialog.showModal();
   }
   async function save(as_name?: string, choose=false,copy=false,batch=false) {
     if(!target || target.reference)return;
+    if(target.read_only){error="Read-only inspection · Saving is disabled for this checksum method.";return;}
     // A cancelled picker or failed write leaves the committed edit undoable.
     if(!batch && selected===shown && draft!==null && !await commitDraft())return;
     if(target.needs_reference && !await attachReference())return;
@@ -1725,7 +1766,7 @@
   function shortcut(e: KeyboardEvent) {
     if(e.isComposing)return;
     if (e.defaultPrevented || (!e.ctrlKey && e.key!=="Escape" && e.key!=="F1" && e.key!=="F5")) return;
-    if (document.querySelector("dialog[open], [role=menu], :popover-open")) return;
+    if (document.querySelector("dialog[open], [role=menu], "+openPopover)) return;
     if(e.ctrlKey && !e.altKey){
       const key=e.key.toLowerCase();
       // Native text Undo, Redo and clipboard actions belong to the focused field.
@@ -2010,7 +2051,10 @@
 
 <div class="app editor" class:compact class:light>
   <span class="font-probe" bind:clientWidth={em}></span>
-  <MenuBar menus={menu}/>
+  <MenuBar menus={menu} {updateAvailable} showUpdate={()=>updates.open()}/>
+  <Updates bind:this={updates} notice={value=>updateAvailable=value}
+    idle={ready && editable && !analysis && !checkingClose && !managingMaf && !pinned}
+    install={requestInstall}/>
   <Definitions bind:this={definitions} bind:hasLibrary {opened} failed={msg=>error=msg}/>
   {#if managingMaf}
     <MafTransfers bind:this={transfersDialog} {paletteName} onClose={()=>managingMaf=false}
@@ -2018,7 +2062,7 @@
   {/if}
   <TableJump bind:this={jump} {docs} {level} {show}/>
   <GridMenu bind:this={popup} back={focusGrid}/>
-  <Commands bind:this={commands} {canEdit} {grid} {mode} {loadRom} {transform} selection={editArea} {raw}
+  <Commands bind:this={commands} showUpdates={()=>updates.open(true)} {canEdit} {grid} {mode} {loadRom} {transform} selection={editArea} {raw}
     {appearance} {compact} {fontSize} palette={paletteName} {uiSize} {menu} {layout} {showDetails} {level} {colors}
     chart={!!active?.chart} arrange={setLayout}
     saveAppearance={async next=>{
@@ -2339,6 +2383,20 @@
     </div>
   {/if}
 </dialog>
+<dialog bind:this={skipBox} aria-label="Save interrupted">
+  <h2>Continue saving other ROMs?</h2>
+  <p class="copyable">{skipReason}</p>
+  <p>Skipped ROMs stay open with their edits.</p>
+  <div class="actions"><button onclick={()=>skipBox.close("stop")}>Stop saving</button>
+    <button class="primary" onclick={()=>skipBox.close("skip")}>Skip and continue</button></div>
+</dialog>
+<dialog bind:this={installBox} aria-label="Save before updating">
+  <h2>Save changes before installing?</h2>
+  {#each unsaved as d}<p>{d.name}{d.reference?" · Resolve temporary edits before installing.":""}</p>{/each}
+  {#if draft!==null}<p>Finish editing the active cell before installing.</p>{/if}
+  <div class="actions"><button onclick={()=>installBox.close()}>Keep editing</button>
+    <button class="primary" disabled={draft!==null || unsaved.some(d=>d.reference)} onclick={()=>{installBox.close();void saveFiles(savable.map(d=>d.id),true,true);}}>Save all and install</button></div>
+</dialog>
 <dialog bind:this={closeRomBox} aria-label="Close ROM">
   <h2>{target?.reference?"Discard temporary changes to "+target.name+"?":"Save changes to "+target?.name+" before closing?"}</h2>
   <div class="actions"><button onclick={()=>closeRomBox.close()}>Keep editing</button>
@@ -2355,12 +2413,12 @@
   {#if closingIds.length<savable.length}<p>Closing discards unchecked changes.</p>{/if}
   <div class="actions"><button bind:this={keepEditing} onclick={()=>closeBox.close()}>Keep editing</button>
     {#if savable.length}<button class="primary" disabled={!closingIds.length} onclick={()=>{closeBox.close();void saveFiles(closingIds,true);}}>Save selected and close</button>{/if}
-    <button class="destructive" onclick={finish}>{unsaved.length?"Discard and close":"Stop recording and close"}</button></div>
+    <button class="destructive" onclick={()=>finish()}>{unsaved.length?"Discard and close":"Stop recording and close"}</button></div>
 </dialog>
 
 {#if importing && grid}
   <TableImport {docs} {grid} {selection} {light} {colors} {paletteName} {fontSize} {compact} source={importing.source} mode={importing.mode}
-    pickDefinition={(choices,load)=>definitions.pick(choices,true,load)}
+    pickDefinition={(choices,load,matches)=>definitions.pick(choices,matches,load)}
     applied={view=>{selected=shown;update(view);status="Imported";}} onClose={()=>importing=undefined}/>
 {/if}
 

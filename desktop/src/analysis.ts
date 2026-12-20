@@ -3,7 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Operation, View } from "./document";
 import factory from "./maf-catalog.json" with { type: "json" };
 
+export type LimitedCell = {index:number;requested:number;stored:number};
 export type Preview = {
+  calculated:number[]; limited:LimitedCell[]; changed_cells:number[]; rounded_cells:number[]; blocked:string|null;
   source: number[]; values: number[]; x: number[]; y: number[]; volts: number[];
   marked: number[]; warnings: string[]; changed: number;axes_changed:number;rounded:number;
 };
@@ -21,10 +23,11 @@ export function applyPreview({id, revision, table}: View, token: number) {
 }
 
 export async function revisePreview({id,revision,table}:View, review:Review, action:Revision):Promise<Review>{
-  const {token,values,changed,can_undo,can_redo}=await invoke<{
+  const {token,values,changed,can_undo,can_redo,limited,changed_cells}=await invoke<{
+    limited:LimitedCell[];changed_cells:number[];
     token:number;values:number[];changed:number;can_undo:boolean;can_redo:boolean;
   }>("revise_preview",{id,revision,table,token:review.token,action});
-  return {token,can_undo,can_redo,preview:{...review.preview,values,changed}};
+  return {token,can_undo,can_redo,preview:{...review.preview,values,changed,limited,changed_cells}};
 }
 
 // Measure populated grids without old scrollbars. Import and transfer previews
@@ -81,22 +84,38 @@ export function mergeTransfers(current:Transfer[], incoming:Transfer[]) {
 }
 
 // Normalize shipped and user-managed v1 catalogs into the Python user file format.
-export function catalog(text: string): Transfer[] {
+export function catalog(text: string,current:Transfer[] = []) {
   const doc = JSON.parse(text);
   if (doc?.catalog_version !== "v1" || !Array.isArray(doc.records))
     throw new Error("Choose a v1 MAF transfer catalog.");
   const ids = new Set<string>();
-  return doc.records.map((row: Record<string, unknown>) => {
+  const existing=new Set(current.map(record=>record.id));
+  const replacements=new Set<string>();
+  const records:Transfer[]=[];
+  const issues:{row:number;id:string;reason:string}[]=[];
+  let duplicates=0;
+  for (const [index,item] of doc.records.entries()) {
+    const row=item??{};
     const { id, display_name: name, flow_values_kg_per_hr: source, voltage_unit, flow_unit } = row;
     const diameter = row.default_tube_diameter_in ?? (typeof id === "string" && doc.default_tube_diameters_in?.[id]);
-    if (typeof id !== "string" || !id || ids.has(id) || typeof name !== "string" || !name.trim()
-      || !Array.isArray(source) || source.length !== 256 || !source.every(Number.isFinite)
-      || !Number.isFinite(diameter) || diameter <= 0 || (voltage_unit && voltage_unit !== "V")
-      || (flow_unit && flow_unit !== "kg/hr"))
-      throw new Error("Check transfer IDs, units, inside diameters and all 256 flow values.");
+    let reason="";
+    if(typeof id!=="string" || !id.trim())reason="Missing ID";
+    else if(ids.has(id)){duplicates++;reason="Duplicate ID · first valid record kept";}
+    else if(typeof name!=="string" || !name.trim())reason="Missing name";
+    else if(!Number.isFinite(diameter) || diameter<=0)reason="Expected a positive diameter in inches";
+    else if((voltage_unit!==undefined && voltage_unit!=="V") || (flow_unit!==undefined && flow_unit!=="kg/hr"))
+      reason="Expected V and kg/hr";
+    else if(!Array.isArray(source) || source.length!==256 || !source.every(Number.isFinite))
+      reason="Expected 256 finite flow values";
+    if(reason){
+      issues.push({row:index+1,id:typeof id==="string"?id:"",reason});
+      continue;
+    }
     ids.add(id);
-    return {id, display_name:name, flow_values_kg_per_hr:source, default_tube_diameter_in:diameter};
-  });
+    if(existing.has(id))replacements.add(id);
+    records.push({id, display_name:name, flow_values_kg_per_hr:source, default_tube_diameter_in:diameter});
+  }
+  return {records,issues,duplicates,replacements};
 }
 
 // Fold the canonical 0–4.98 V grid exactly as the Python transfer editor does.

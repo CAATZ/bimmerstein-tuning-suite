@@ -56,6 +56,94 @@ fn samples() -> Vec<Sample> {
 }
 
 #[test]
+fn filters_opt_out_independently_and_cannot_bypass_core_inputs() {
+    let mut s = samples();
+    for row in &mut s {
+        row.values.remove("P11");
+        row.values.remove("P8");
+        row.values.remove("E23");
+    }
+    let analyze = |kind: &str, skip: &[&str]| {
+        let req: Request =
+            serde_json::from_value(serde_json::json!({"kind":kind,"order":3,"skip_filters":skip}))
+                .unwrap();
+        calculate(&s, &req).unwrap()
+    };
+    let skipped = ["iat", "rpm", "throttle"];
+    for kind in ["maf", "injector"] {
+        assert_eq!(analyze(kind, &[]).accepted, 0);
+        assert_eq!(analyze(kind, &skipped[..2]).accepted, 0);
+        let result = analyze(kind, &skipped);
+        assert_eq!(result.accepted, s.len());
+        assert!(result.missing.is_empty());
+        if kind == "maf" {
+            let p = preview(&doc("MAF"), &result).unwrap();
+            assert!(
+                p.warnings
+                    .iter()
+                    .any(|w| w.contains("RPM") && w.contains("Intake"))
+            );
+        }
+    }
+    for key in [
+        "closed_loop",
+        "learning",
+        "correction",
+        "load",
+        "pulse_width",
+        "maf_voltage",
+    ] {
+        assert!(
+            serde_json::from_value::<Request>(serde_json::json!({"skip_filters":[key]})).is_err()
+        );
+    }
+    for sample in &mut s {
+        sample.values.remove("E218");
+    }
+    let req: Request = serde_json::from_value(serde_json::json!({"skip_filters":skipped})).unwrap();
+    assert_eq!(calculate(&s, &req).unwrap().accepted, 0);
+}
+
+#[test]
+fn custom_correction_role_is_explicit_and_checks_destination() {
+    let fit = |kind: &str, destination: &str| {
+        let req: Request = serde_json::from_value(
+            serde_json::json!({"kind":kind,"order":3,"destination":destination}),
+        )
+        .unwrap();
+        calculate(&samples(), &req).unwrap()
+    };
+    let m = fit("maf", "maf");
+    let i = fit("injector", "latency");
+    let f = fit("injector", "flow");
+    let mut table = doc("My curve").table().clone();
+    let document = |table: &Table| Document::new(vec![100; 4], table.clone()).unwrap();
+    let p = preview(&document(&table), &m).unwrap();
+    assert_eq!(p.values, [100., 105., 105., 100.]);
+    assert!(p.warnings.iter().any(|w| w.contains("Custom")));
+    assert!(preview(&document(&table), &i).is_err());
+    table.x.name = "Voltage".into();
+    table.x.unit = "mV".into();
+    assert!(preview(&document(&table), &m).is_err());
+    table.x = Field::index("X");
+    assert!(preview(&document(&table), &m).is_err());
+    table.values.unit = "ms".into();
+    table.values.step = 0.1;
+    assert!(preview(&document(&table), &i).is_ok());
+    assert!(preview(&document(&table), &m).is_err());
+    assert!(preview(&document(&table), &f).is_err());
+    table.values.unit = "cc/min".into();
+    assert!(preview(&document(&table), &f).is_err());
+    table.cols = 1;
+    table.kind = Kind::Scalar;
+    table.values.storage = Storage::U16Le;
+    table.values.step = 1.;
+    assert_eq!(preview(&document(&table), &f).unwrap().values, [30000.]);
+    table.locked = true;
+    assert!(preview(&document(&table), &f).is_err());
+}
+
+#[test]
 fn display_units_do_not_change_correction_filters() {
     use suite_engine::analysis::corrections::calculate_with_units;
     let mut rows = samples();
@@ -225,7 +313,7 @@ fn injector_regression_uses_optional_voltage_and_requires_positive_flow() {
 }
 
 #[test]
-fn folded_alias_breakpoints_and_no_clipping() {
+fn folded_alias_breakpoints_show_limited_cells_even_if_unchanged() {
     let mut map = doc("MAF · Folded").table().clone();
     map.rows = 16;
     map.cols = 16;
@@ -251,7 +339,12 @@ fn folded_alias_breakpoints_and_no_clipping() {
     assert_eq!(p.values[132], 105.);
     assert_eq!(p.values[133], 100.);
     let d = Document::with_tables(vec![255; 256], vec![map.clone(), alias]).unwrap();
-    assert!(preview(&d, &report).is_err());
+    let p = preview(&d, &report).unwrap();
+    assert_eq!(p.changed, 0);
+    assert_eq!(p.limited.len(), 71);
+    assert_eq!(p.limited[0].index, 62);
+    assert!((p.limited[0].requested - 267.75).abs() < 1e-8);
+    assert_eq!(p.limited[0].stored, 255.);
     assert_eq!(d.bytes(), [255; 256]);
     assert!(preview(&Document::new(vec![100; 256], map).unwrap(), &report).is_err());
 }
@@ -290,5 +383,9 @@ fn only_reviewed_injector_flow_can_target_a_scalar() {
     assert!(preview(&Document::new(vec![0; 2], table.clone()).unwrap(), &r).is_err());
     table.locked = false;
     table.values.storage = Storage::U8;
-    assert!(preview(&Document::new(vec![0], table).unwrap(), &r).is_err());
+    let p = preview(&Document::new(vec![0], table).unwrap(), &r).unwrap();
+    assert_eq!(p.values, [255.]);
+    assert_eq!(p.limited.len(), 1);
+    assert!((p.limited[0].requested - 30000.).abs() < 1e-7);
+    assert_eq!(p.limited[0].stored, 255.);
 }

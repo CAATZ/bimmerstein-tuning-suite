@@ -58,6 +58,7 @@ export type View = {
   needs_reference: boolean;
   can_reference: boolean;
   reference: boolean;
+  read_only: boolean;
   external: boolean;
   definition: string;
   definition_path: string | null;

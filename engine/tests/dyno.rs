@@ -145,6 +145,28 @@ fn csv() -> String {
 }
 
 #[test]
+fn ignore_unused_columns_and_report_malformed_readings_in_relevant_columns() {
+    let et = elapsed("Time (s),P9,P8,P13\n0,0,N/A,err\n1,60,NaN,inf\n", false).unwrap();
+    assert_eq!(et.zero_to_sixty_s, Some(1.));
+    assert!(et.csv_warning.is_none());
+    let et = elapsed("Time (s),P9\n0,0\n1,N/A\n2,60\n", false).unwrap();
+    assert_eq!((et.missing, et.zero_to_sixty_s), (1, Some(2.)));
+    assert!(et.csv_warning.unwrap().contains("1 invalid"));
+    let input = csv().replace('\n', ",N/A\n").replacen(",N/A", ",P9", 1);
+    let power = |csv: &str| calculate(csv, &profile(), &Settings::default()).unwrap();
+    let run = power(&input);
+    assert!(run.csv_warning.is_none());
+    assert_eq!(run.points, power(&csv()).points);
+    assert!(
+        power(&input.replace("2300,", "bad,"))
+            .csv_warning
+            .unwrap()
+            .contains("1 invalid")
+    );
+    assert!(elapsed("Time,P9\ninvalid,0\n1,60", false).is_err());
+}
+
+#[test]
 fn first_pull_fits_over_elapsed_time_preserves_units_and_run_files() {
     let car = profile();
     assert_eq!(car.gear_ratios, [3.1, 1.4]);
@@ -336,7 +358,7 @@ fn smoothing_selector_orders_fit_the_same_linear_pull_without_changing_the_defau
     let csv = csv();
     let car = profile();
     let baseline = calculate(&csv, &car, &settings).unwrap();
-    for order in 5..=19 {
+    for order in 1..=19 {
         let fitted = calculate(
             &csv,
             &car,

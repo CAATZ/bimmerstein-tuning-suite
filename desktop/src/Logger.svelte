@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {hidePanel,openPopover,popoverTag} from "./popovers";
   import { graphTheme,setTheme, type Appearance } from "./theme";
   import { onMount, tick } from "svelte";
   import GridMenu from "./GridMenu.svelte";
@@ -38,7 +39,7 @@
   let width=$state(window.innerWidth),height=$state(window.innerHeight),uiScale=$state(1);
   const small=$derived(width<960*uiScale || height<480*uiScale);
   let connection=$state<ReturnType<typeof LiveConnection>>()!;
-  let sourceMenu=$state<HTMLDivElement>()!;
+  let sourceMenu=$state<HTMLElement>()!;
   let selectionDock=$state(true),selectionOverlay=$state(false);
   const showSelection=$derived(!idle && (small?selectionOverlay:selectionDock));
   let selectionButton=$state<HTMLButtonElement>(),channelFilter=$state<HTMLInputElement>();
@@ -203,7 +204,7 @@
         rebuild = channels.length !== previous.size || channels.some(e=>previous.get(e.id)!==e.units);
       }
       if(next.source==="Synthetic replay")next.source=demoLabel;
-      if (restart && sourceMenu?.matches(":popover-open")) sourceMenu.hidePopover();
+      if (restart && sourceMenu?.matches(openPopover)) hidePanel(sourceMenu);
       if (rebuild) review?.reset(next,restart);
       if (restart || view?.session!==next.session) selectedInterval=undefined;
       if(changedSource)csvName=type==="loadCsv"?csvFileName:"";
@@ -309,7 +310,7 @@
     editing="";
   }
   function shortcut(e: KeyboardEvent) {
-    if(e.key==="Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], [role=menu], :popover-open")){
+    if(e.key==="Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], [role=menu], "+openPopover)){
       if(small && selectionOverlay){
         e.preventDefault();
         void toggleSelection();
@@ -319,7 +320,7 @@
     if (!view || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey ||
         !["F1", "F9", "F11", "F12"].includes(e.key)) return;
     e.preventDefault();
-    if (e.repeat || document.querySelector("dialog[open], [role=menu], #recording-options:popover-open")) return;
+    if (e.repeat || document.querySelector("dialog[open], [role=menu], #recording-options"+openPopover)) return;
     switch (e.key) {
       case "F1": toggleLogging(); break;
       case "F9":
@@ -431,7 +432,7 @@
 <svelte:window onkeydown={shortcut} bind:innerWidth={width} bind:innerHeight={height}/>
 {#snippet mainSources()}
   <button class:primary={idle} disabled={locked} onclick={()=>{
-    if(sourceMenu.matches(":popover-open"))sourceMenu.hidePopover();
+    if(sourceMenu.matches(openPopover))hidePanel(sourceMenu);
     connection.open();
   }}>Connect…</button>
   <button disabled={locked} aria-label="Open recorded log…" title="Open a recorded CSV for playback" onclick={()=>csvFile.click()}>
@@ -465,7 +466,7 @@
         {:else}<span><bdi dir="ltr">{demo && small?"Demo":view.source}</bdi></span>{/if}
         <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
       </button>
-      <div id="sources" bind:this={sourceMenu} popover="auto" role="group" aria-label="Logger sources">
+      <svelte:element this={popoverTag} id="sources" bind:this={sourceMenu} popover="auto" role="group" aria-label="Logger sources">
         {#if locked}
           <small>{capturing?"Finish the capture":active?"Stop file logging":view.connecting?"Cancel the connection":"Pause"} to change source.</small>
         {/if}
@@ -480,11 +481,11 @@
         </button>
         {#if (view.port || replay) && small}{@render polling(view.mode)}{/if}
         {#if (playback || replay) && view.connected && !view.ended && !capturing}
-          <button disabled={pending} class="choice" aria-label="Stop replay" onclick={()=>{sourceMenu.hidePopover();void command("disconnect");}}>
+          <button disabled={pending} class="choice" aria-label="Stop replay" onclick={()=>{hidePanel(sourceMenu);void command("disconnect");}}>
             Stop replay<small>Keep the last readings and allow a restart</small>
           </button>
         {/if}
-      </div>
+      </svelte:element>
       {#if !idle}
         <span class="divider"></span>
         {#if view.connected && !view.ended}
@@ -747,7 +748,7 @@
             <i aria-hidden="true" style="--icon:url(/icons/settings.svg)"></i><span>Options</span>
           </button>
         </div>
-        <div id="recording-options" popover="auto" role="group" aria-label="Recording settings">
+        <svelte:element this={popoverTag} id="recording-options" popover="auto" role="group" aria-label="Recording settings">
           <div class="options-heading">
             <strong>Recording options</strong>
             <button aria-label="Close recording options" popovertarget="recording-options" popovertargetaction="hide">×</button>
@@ -773,7 +774,7 @@
               <input aria-label="Trigger threshold" title="Trigger threshold" type="number" step="any" bind:value={threshold} disabled={active}/>{triggerUnits ?? ""}
             </div>
           {/if}
-        </div>
+        </svelte:element>
       </section>
     </div>
     <div class="strip status">
@@ -790,6 +791,7 @@
         <strong>{view.capture.timing?"ET":"Dyno"} capture · {view.capture.readings} readings</strong>
       {/if}
       <span>{view.notice}</span>
+      {#if view.csv_warning}<span class="csv-warning" role="status">{view.csv_warning}</span>{/if}
       {/if}
     </div>
     {#if outputs.length}
@@ -809,6 +811,7 @@
 </div>
 
 <style>
+  .csv-warning{color:var(--warn);overflow-wrap:anywhere}
   .logger,.dock,.display { display:flex; min-height:0; min-width:0; flex-direction:column }
   .logger { height:100dvh; overflow:hidden; font-size:.95em;container:logger / size }
   .strip,.switcher,label,.warning { display:flex; gap:var(--space-2); align-items:center; flex-wrap:wrap }
@@ -892,9 +895,9 @@
   .transport>button:last-of-type {min-width:var(--control-sm)}
   .source-picker{anchor-name:--logger-source}
   .source-picker svg{flex:none}
-  .source:has(:popover-open) .source-picker{border-color:var(--focus)}
+  .source:has(:is(:popover-open,:global([open]))) .source-picker{border-color:var(--focus)}
   .play{min-width:4.6em}
-  #sources:popover-open{
+  #sources:is(:popover-open,:global([open])){
     --menu-size:min(23em,calc(100vw - var(--space-4)));
     display:grid;position:fixed;position-anchor:--logger-source;margin:0;padding:var(--space-1);
     inset:3em auto auto var(--space-2);top:calc(anchor(bottom) + var(--space-1));
@@ -942,8 +945,8 @@
   .record.active::before{border-radius:1px}
   .log-settings{margin-left:auto;anchor-name:--log-options}
   .log-settings i,.directory i,.reset i{width:var(--icon-md);height:var(--icon-md)}
-  .recorder:has(+ :popover-open) .log-settings{border-color:var(--focus)}
-  #recording-options:popover-open{
+  .recorder:has(+ :is(:popover-open,:global([open]))) .log-settings{border-color:var(--focus)}
+  #recording-options:is(:popover-open,:global([open])){
     display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--space-2) var(--space-3);
     position:fixed;position-anchor:--log-options;margin:0;inset:auto var(--space-4) var(--space-4) auto;
     right:anchor(right);bottom:calc(anchor(top) + var(--space-1));

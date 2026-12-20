@@ -1,17 +1,42 @@
 #Requires -Version 7.3
 # Build with an already populated Cargo cache and a frozen pnpm install.
 [CmdletBinding()]
-param()
+param(
+    [ValidateSet('windows-x64','windows-x86','win7-x64-experimental','win7-x86-experimental')]
+    [string]$Platform = 'windows-x64',
+    [string]$WebView2Sdk,
+    [string[]]$UpdateCertificate,
+    [string]$UpdateFixtureKey,
+    [string]$OutputRoot
+)
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/UpdateManifest.ps1"
+if ($UpdateCertificate -and $UpdateFixtureKey) { throw 'Choose release pins or an offline rehearsal.' }
+$pins = @(foreach ($file in $UpdateCertificate) { Get-SuiteUpdatePin $file })
+if ($UpdateFixtureKey) {
+    $fixturePin = (Get-Content -Raw -LiteralPath $UpdateFixtureKey).Trim()
+    if ([Convert]::FromBase64String($fixturePin).Length -notin 384,512) { throw 'Invalid fixture key.' }
+    Write-Warning 'Offline fixture build. Do not distribute.'
+}
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root 'release'
+$cache = Join-Path $root 'release/target'
+$out = if ($OutputRoot) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+} else { Join-Path $root 'release' }
+if ($Platform -ne 'windows-x64') { $out = Join-Path $out $Platform }
 $app = Join-Path $out 'portable'
-$target = 'x86_64-pc-windows-msvc'
+$arch = $Platform.Split('-')[1]
+$cpu = if ($arch -eq 'x86') { 'i686' } else { 'x86_64' }
+$legacy = $Platform.StartsWith('win7-')
+$vendor = if ($legacy) { 'win7' } else { 'pc' }
+$target = "$cpu-$vendor-windows-msvc"
 $config = Get-Content -Raw "$root/desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
 $version = $config.version
-$archive = "$out/BimmerStein-Tuning-Suite-$version-windows-x64.zip"
-if ((Test-Path $app) -or (Test-Path $archive) -or (Test-Path "$out/Rust-dependencies.zip")) {
+$archive = "$out/BimmerStein-Tuning-Suite-$version-$Platform.zip"
+if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $archive) -or
+    (Test-Path -LiteralPath "$out/Rust-dependencies.zip") -or (Test-Path -LiteralPath "$out/notices") -or
+    (Test-Path -LiteralPath "$archive.sha256") -or (Test-Path -LiteralPath "$out/Rust-dependencies.zip.sha256")) {
     throw 'Use a fresh output directory for this candidate.'
 }
 if ($config.identifier -ne 'com.bimmerstein.tuningsuite.rust' -or
@@ -30,9 +55,14 @@ if ((Get-FileHash "$root/desktop/pnpm-lock.yaml").Hash -ne
 
 $oldTarget = $env:CARGO_TARGET_DIR
 $oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$oldPins = $env:BIMMERSTEIN_UPDATE_KEYS
+$oldFixture = $env:BIMMERSTEIN_UPDATE_FIXTURE_KEY
 Push-Location $root
 try {
-    $env:CARGO_TARGET_DIR = "$out/target"
+    # A build without explicit arguments cannot inherit a signer or a test feed.
+    $env:BIMMERSTEIN_UPDATE_KEYS = if ($pins.Count) { $pins -join ';' } else { $null }
+    $env:BIMMERSTEIN_UPDATE_FIXTURE_KEY = if ($UpdateFixtureKey) { $fixturePin } else { $null }
+    $env:CARGO_TARGET_DIR = $cache
     # Pass flags separately so paths containing spaces also work. Apply the
     # specific source and registry mappings after the broader home mapping.
     $flags = @(
@@ -43,22 +73,49 @@ try {
         '-Clink-arg=/PDBALTPATH:%_PDB%'
     )
     if ($env:CARGO_HOME) { $flags += "--remap-path-prefix=$env:CARGO_HOME=/cargo" }
+    $extra = @()
+    if ($legacy) {
+        # The Windows 7 targets require building the standard library from source.
+        if (!$WebView2Sdk -or (Get-FileHash -LiteralPath $WebView2Sdk).Hash -ne
+            '63020B2D569D09A2098AE1CA20DD4CC281885F794AA00FC8812C6AB52DD49618') {
+            throw 'Supply the original Microsoft.Web.WebView2 1.0.1518.46 NuGet package.'
+        }
+        $sdk = Join-Path $cache "webview2-109-$arch"
+        if (!(Test-Path $sdk)) { [IO.Compression.ZipFile]::ExtractToDirectory($WebView2Sdk,$sdk) }
+        # The current MSVC bindings request this library name. Link the SDK 109
+        # import library instead of the static loader that imports newer APIs.
+        Copy-Item -LiteralPath "$sdk/build/native/$arch/WebView2Loader.dll.lib" -Destination "$sdk/WebView2LoaderStatic.lib"
+        $flags += @('--cfg=windows_slim_errors', '-Ctarget-feature=+crt-static', "-Lnative=$sdk")
+        $extra += '-Zbuild-std=std,panic_unwind'
+    }
     $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
     pnpm.cmd --dir desktop run check
     if ($LASTEXITCODE) { throw 'Frontend checks failed.' }
     pnpm.cmd --dir desktop exec vite build
     if ($LASTEXITCODE) { throw 'Frontend build failed.' }
-    cargo build --locked --offline --release --target $target --manifest-path desktop/src-tauri/Cargo.toml
+    if ($legacy) {
+        # Resolve these imports from Ole32 before the bindings pull in Combase
+        # (Windows 8+). The x86 import names use stdcall decoration.
+        $symbols = if ($arch -eq 'x86') {
+            '_CoTaskMemAlloc@4','_CoTaskMemFree@4','_CoCreateFreeThreadedMarshaler@8'
+        } else { 'CoTaskMemAlloc','CoTaskMemFree','CoCreateFreeThreadedMarshaler' }
+        $link = foreach ($symbol in $symbols) { "-Zpre-link-arg=/INCLUDE:__imp_$symbol" }
+        cargo rustc @extra --locked --offline --release --target $target --manifest-path desktop/src-tauri/Cargo.toml -- @link '-Zpre-link-arg=ole32.lib'
+    } else {
+        cargo build --locked --offline --release --target $target --manifest-path desktop/src-tauri/Cargo.toml
+    }
     if ($LASTEXITCODE) { throw 'Desktop build failed.' }
-    cargo build --locked --offline --release --target $target --manifest-path engine/Cargo.toml --bin suite
+    cargo build @extra --locked --offline --release --target $target --manifest-path engine/Cargo.toml --bin suite
     if ($LASTEXITCODE) { throw 'CLI build failed.' }
 } finally {
     Pop-Location
     $env:CARGO_TARGET_DIR = $oldTarget
     $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
+    $env:BIMMERSTEIN_UPDATE_KEYS = $oldPins
+    $env:BIMMERSTEIN_UPDATE_FIXTURE_KEY = $oldFixture
 }
 
-$bin = "$out/target/$target/release"
+$bin = "$cache/$target/release"
 if ((Get-Item "$bin/suite-desktop.exe").VersionInfo.ProductVersion -ne $version) {
     throw 'Check the version in the desktop executable.'
 }
@@ -72,6 +129,11 @@ foreach ($file in 'docs/BUILD.md','docs/USER_GUIDE.md','desktop/public/fonts/OFL
     Copy-Item -LiteralPath "$root/$file" -Destination "$app/$file"
 }
 Copy-Item -LiteralPath "$root/docs/notices" -Destination "$app/docs/notices" -Recurse
+if ($legacy) {
+    Copy-Item -LiteralPath "$sdk/build/native/$arch/WebView2Loader.dll" -Destination $app
+    Copy-Item -LiteralPath "$sdk/LICENSE.txt" -Destination "$app/docs/notices/WebView2-SDK-LICENSE.txt"
+    Copy-Item -LiteralPath "$sdk/NOTICE.txt" -Destination "$app/docs/notices/WebView2-SDK-NOTICE.txt"
+}
 $modules = "$root/desktop/node_modules"
 $licenses = @{
     'Svelte-MIT.md' = 'svelte/LICENSE.md'
@@ -83,7 +145,7 @@ $licenses = @{
 foreach ($entry in $licenses.GetEnumerator()) {
     Copy-Item -LiteralPath "$modules/$($entry.Value)" -Destination "$app/notices/Frontend/$($entry.Key)"
 }
-& "$PSScriptRoot/Collect-RustNotices.ps1" -OutDir $out
+& "$PSScriptRoot/Collect-RustNotices.ps1" -OutDir $out -Target $target
 Copy-Item -LiteralPath "$out/notices" -Destination "$app/notices/Rust" -Recurse
 $hashes = foreach ($file in Get-ChildItem $app -Recurse -File | Sort-Object FullName) {
     $name = [IO.Path]::GetRelativePath($app,$file.FullName).Replace('\','/')

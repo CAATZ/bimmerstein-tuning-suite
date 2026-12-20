@@ -124,7 +124,7 @@ fn arithmetic_is_atomic_and_uses_displayed_scale() {
 }
 
 #[test]
-fn irregular_axis_interpolation_uses_coordinates_and_rejects_padding() {
+fn irregular_axis_interpolation_uses_coordinates_and_supports_padding() {
     let mut d = sample();
     d.select(3).unwrap();
     d.transform(
@@ -138,9 +138,21 @@ fn irregular_axis_interpolation_uses_coordinates_and_rejects_padding() {
     assert_eq!(d.read(Target::Cell(1, 1)).unwrap().raw, Some(8));
     d.undo().unwrap();
     assert!(!d.dirty());
+    d.transform(
+        Selection::new(0, 4, 1, 7),
+        Operation::Interpolate,
+        0.,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        d.read(Target::Cell(0, 6)).unwrap().raw,
+        d.read(Target::Cell(0, 7)).unwrap().raw
+    );
+    d.undo().unwrap();
     assert!(
         d.transform(
-            Selection::new(0, 4, 1, 7),
+            Selection::new(0, 6, 1, 7),
             Operation::Interpolate,
             0.,
             false
@@ -303,6 +315,107 @@ fn axes_padding_and_resampling_preserve_reviewed_semantics() {
     assert_eq!(&dest.bytes()[0x200..0x203], &[50, 55, 65]);
     dest.undo().unwrap();
     assert_eq!(dest.bytes(), bytes);
+}
+
+#[test]
+fn donor_resample_can_reduce_a_physical_grid_without_copying_axes() {
+    use suite_engine::{Field, Storage, operations::ImportMode};
+    let mut larger = cal1::ignition();
+    larger.cols = 3;
+    larger.rows = 3;
+    let mut source = cal1::image(false);
+    source[0x140..0x149].copy_from_slice(&[10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    source[0x200..0x203].copy_from_slice(&[40, 60, 80]);
+    source[0x210..0x213].copy_from_slice(&[1, 3, 5]);
+    let mut smaller = cal1::ignition();
+    let mut dest = cal1::open(cal1::image(false)).unwrap();
+    let donor = Document::new(source.clone(), larger.clone()).unwrap();
+    smaller.check_donor(&larger, [None; 2]).unwrap();
+    assert!(dest.propose(&donor, ImportMode::Exact).is_err());
+    assert!(dest.propose(&donor, ImportMode::Axes).is_err());
+    let plan = dest.propose(&donor, ImportMode::Resample).unwrap();
+    assert!(plan.changes.iter().all(|c| c.role == "Cell"));
+    dest.import(&plan).unwrap();
+    assert_eq!(&dest.bytes()[0x140..0x144], &[15, 20, 30, 35]);
+    assert_eq!(
+        &dest.bytes()[0x200..0x212],
+        &cal1::image(false)[0x200..0x212]
+    );
+    dest.undo().unwrap();
+    assert_eq!(dest.bytes(), cal1::image(false));
+
+    // Explicit numeric breakpoints can be read even when they cannot be written.
+    larger.x.storage = Storage::Fixed(vec![1280., 1920., 2560.]);
+    let fixed = Document::new(source.clone(), larger.clone()).unwrap();
+    assert!(dest.propose(&fixed, ImportMode::Resample).is_ok());
+    larger.x = Field::index("Index");
+    smaller.x = Field::index("Index");
+    let indexed = Document::new(source, larger).unwrap();
+    let dest = Document::new(cal1::image(false), smaller).unwrap();
+    assert!(dest.propose(&indexed, ImportMode::Resample).is_err());
+}
+
+#[test]
+fn donor_units_match_compare_without_converting_scales_or_si_prefixes() {
+    let mut table = cal1::ignition();
+    table.values.unit = "kg/hr [Limit = 4096]".into();
+    let mut other = table.clone();
+    other.values.unit = " kg/h ".into();
+    other.x.unit = "RPM".into();
+    table.check_donor(&other, [None; 2]).unwrap();
+    for (left, right) in [("kg/hr", "g/s"), ("mA", "MA"), ("Load [V]", "Load [kg/hr]")] {
+        table.values.unit = left.into();
+        other.values.unit = right.into();
+        assert!(table.check_donor(&other, [None; 2]).is_err());
+    }
+    other.values.unit = table.values.unit.clone();
+    other.x.unit = "Hz".into();
+    assert!(table.check_donor(&other, [None; 2]).is_err());
+}
+
+#[test]
+fn donor_limits_only_values_in_selected_cells_and_reviews_unchanged_limits() {
+    use suite_engine::operations::ImportMode;
+    let mut original = cal1::image(false);
+    original[0x140] = 255;
+    let mut dest = cal1::open(original.clone()).unwrap();
+    let mut table = cal1::ignition();
+    table.values.step = -1.5;
+    table.values.bias = 300.;
+    let mut bytes = cal1::image(false);
+    bytes[0x140..0x144].copy_from_slice(&[0, 1, 200, 255]);
+    let donor = Document::new(bytes.clone(), table.clone()).unwrap();
+    for mode in [ImportMode::Exact, ImportMode::Axes, ImportMode::Resample] {
+        let plan = dest.propose(&donor, mode).unwrap();
+        let limited = plan
+            .limited
+            .iter()
+            .map(|c| (c.index, c.requested, c.stored))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            limited,
+            [(0, 300., 167.25), (1, 298.5, 167.25), (3, -82.5, -24.)]
+        );
+        assert_eq!(plan.rounded, 0);
+        assert_eq!(plan.changes.len(), 3);
+        assert_eq!(dest.bytes(), original);
+        dest.import(&plan).unwrap();
+        assert_eq!(&dest.bytes()[0x140..0x144], &[255, 255, 32, 0]);
+        assert_eq!(dest.undo_depth(), 1);
+        dest.undo().unwrap();
+        assert_eq!(dest.bytes(), original);
+    }
+    let area = Selection::new(0, 0, 0, 0);
+    let limited = dest
+        .propose_region(&donor, 0, ImportMode::Exact, [None; 2], Some(&area))
+        .unwrap();
+    assert!(limited.changes.is_empty());
+    assert_eq!(limited.limited.len(), 1);
+    table.x.step = 256.;
+    let bad_axis = Document::new(bytes, table).unwrap();
+    assert!(dest.propose(&bad_axis, ImportMode::Axes).is_err());
+    assert!(dest.propose(&bad_axis, ImportMode::Exact).is_err());
+    assert!(!dest.dirty());
 }
 
 #[test]

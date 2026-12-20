@@ -9,9 +9,9 @@
   import { type Palette, paletteNames, paletteLabel, palettes } from "./theme";
 
   type Panel = "Commands" | "Edit" | "Open" | "Keyboard Shortcuts" | "User Manual" | "About" | "Appearance";
-  let {canEdit,grid,mode,loadRom,transform,selection,raw,appearance,compact,fontSize,palette,uiSize,
+  let {showUpdates,canEdit,grid,mode,loadRom,transform,selection,raw,appearance,compact,fontSize,palette,uiSize,
     layout,showDetails,level,colors,saveAppearance,menu,arrange,chart}:Settings & {
-    canEdit:boolean; grid:View; mode:string; selection:Area|null; raw:boolean; chart:boolean;
+    showUpdates:()=>void;canEdit:boolean; grid:View; mode:string; selection:Area|null; raw:boolean; chart:boolean;
     saveAppearance:(next:Settings)=>Promise<void>;menu:()=>Record<string,Choice[]>;arrange:(name:Layout)=>void;
     loadRom:(id:string,frame:string,ref:boolean)=>void; transform:(op:Operation,amount:number|string,end?:number)=>Promise<string|undefined>;
   }=$props();
@@ -182,6 +182,7 @@
         <label title="Editor windows fit the resulting table automatically.">Table Density<select bind:value={dense}><option value={false}>Normal</option><option value={true}>Compact</option></select></label>
         <label title="Numeric text size in points, independent of row spacing.">Base Value Font Size<input type="number" required min="7" max="24" step="1" bind:value={points}/></label>
       </div></fieldset>
+      <button type="button" disabled={saving} onclick={showUpdates}>Software updates…</button>
       <fieldset disabled={saving}><legend>Workspace</legend>
         <div class="settings">
           <label>Window layout<select bind:value={workspace}>
@@ -200,7 +201,7 @@
       <Guide/>
     {:else if panel==="About"}
       <h3>BimmerStein Tuning Suite</h3>
-      <p>0.2.0 Beta 1 · Rust Preview</p>
+      <p>0.2.0 Beta 2 · Rust Preview</p>
       <p>© 2026 CAATZ and contributors · GPL-3.0-or-later</p>
       <p>Calibration file editing, read-only logging and analysis. Hardware timing and adapter compatibility are unverified.</p>
       <p>Keep a backup of each original ROM and verify saved files independently.</p>

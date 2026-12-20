@@ -9,7 +9,7 @@
 
   let {proposal,layer,clearsResult,before,initialCursor,font,decimals,axisUnits,unit,colors,paletteName,light,done}:{
     initialCursor:number;
-    proposal:{kind:"repair"|"smoothing";values:number[]};layer:string;clearsResult:boolean;before:Pick<Preview,"values"|"x"|"y">;
+    proposal:{kind:"repair"|"smoothing";values:number[];limited:Preview["limited"]};layer:string;clearsResult:boolean;before:Pick<Preview,"values"|"x"|"y">;
     font:number;decimals:number;axisUnits:string;unit:string;colors:boolean;paletteName:Palette;light:boolean;
     done:(accepted:boolean)=>void;
   }=$props();
@@ -18,6 +18,11 @@
   let cursor=$state(0);
   // Compare against the active layer before accepting the proposal.
   const changes=$derived(proposal.values.map((v,i)=>v-before.values[i]));
+  const limits=$derived(new Map(proposal.limited.map(v=>[v.index,v])));
+  function nextLimited(){
+    const {index}=proposal.limited.find(v=>v.index>cursor)??proposal.limited[0];
+    viewport?.querySelector<HTMLElement>('[data-cell="'+index+'"]')?.focus();
+  }
   const count=$derived(changes.reduce((n,v)=>n+Number(v!==0),0));
   const difference=$derived(page==="Difference");
   const values=$derived(difference?changes:proposal.values);
@@ -38,6 +43,12 @@
 <dialog bind:this={dialog} class:curve={!before.y.length} aria-labelledby="proposal-title" onclose={()=>done(dialog.returnValue==="apply")}>
   <h2 id="proposal-title">Review proposed {proposal.kind}</h2>
   <p>{clearsResult?"Updating Source clears Result and its local history. Cancel to keep both layers.":"Compare the values with "+layer+". Accepting changes updates only this working copy."}</p>
+  {#if proposal.limited.length}
+    {@const cell=limits.get(cursor)??proposal.limited[0]}
+    <div class="limited"><button onclick={nextLimited}>{proposal.limited.length} limited</button>
+      Point {cell.index+1} · Requested {Number(cell.requested.toPrecision(8))} → stored {cell.stored} {unit}
+    </div>
+  {/if}
   <div class="tabs-row">
     {#each ["Proposed","Difference"] as name}
       <button aria-pressed={name===page} onclick={()=>page=name}>{name}</button>
@@ -59,7 +70,7 @@
               {@const i=r*before.x.length+c}
               {@const v=values[i]}
               {@const text=display(v)}
-              <td tabindex={i===cursor?0:-1} onfocus={()=>cursor=i} data-copy={preciseText(text,v)}
+              <td data-cell={i} class:limited={limits.has(i)} tabindex={i===cursor?0:-1} onfocus={()=>cursor=i} data-copy={preciseText(text,v)}
                 style={colors?(difference?delta.style(v):heat(v,low,high,paletteName)):""}
                 title={before.values[i]+" → "+proposal.values[i]+" "+unit}>
                 {text}
@@ -86,6 +97,8 @@
 </dialog>
 
 <style>
+  .limited{color:var(--warn)}
+  td.limited{outline:2px solid var(--warn);outline-offset:-2px}
   dialog {width:90em;max-width:95vw;height:60em;max-height:94dvh;padding:12px}
   dialog.curve {width:58em;height:22em}
   dialog[open] {display:grid;grid-template-rows:auto auto auto minmax(4em,1fr) auto auto;grid-template-columns:minmax(0,1fr);gap:var(--space-2)}

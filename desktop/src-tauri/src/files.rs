@@ -7,7 +7,8 @@ use std::{
 use suite_engine::{
     Document, Target,
     checksum::{self, Family},
-    same_path, write_file, xdf, xml,
+    same_path, write_file, xdf,
+    xml::{self, ChecksumSupport},
 };
 
 pub(crate) enum Definition {
@@ -31,23 +32,31 @@ pub(crate) fn parse(path: &Path) -> Result<Definition, String> {
 }
 
 impl Definition {
-    fn identify(&self, image: &[u8]) -> Result<Option<Family>, String> {
+    fn identify(&self, image: &[u8]) -> Result<ChecksumSupport, String> {
         match self {
-            // Python binds checksums to the primary section. Every section
-            // still validates its own identity and offsets when opened.
-            Self::Xml(defs) => defs
-                .first()
-                .ok_or("Missing ROM definition.")?
-                .checksum_family(image),
+            // Bind correction to the primary section. An unsupported section
+            // restricts the entire image, including overlapping table aliases.
+            Self::Xml(defs) => {
+                let (first, others) = defs.split_first().ok_or("Missing ROM definition.")?;
+                let mut support = first.checksum_support(image)?;
+                for other in others {
+                    if let inspection @ ChecksumSupport::Inspection(_) =
+                        other.checksum_support(image)?
+                    {
+                        support = inspection;
+                    }
+                }
+                Ok(support)
+            }
             Self::Xdf(def, _) => {
                 def.validate_image(image, true)?;
-                Ok(checksum::detect(image))
+                Ok(ChecksumSupport::Method(checksum::detect(image)))
             }
         }
     }
 
-    fn open(&self, image: Vec<u8>) -> Result<Document, String> {
-        let tables = match self {
+    fn open(&self, image: Vec<u8>, read_only: bool) -> Result<Document, String> {
+        let mut tables = match self {
             Self::Xml(defs) => {
                 let mut tables = Vec::new();
                 for def in defs {
@@ -57,6 +66,11 @@ impl Definition {
             }
             Self::Xdf(def, _) => def.tables.clone(),
         };
+        if read_only {
+            for table in &mut tables {
+                table.locked = true;
+            }
+        }
         for_editor(image, tables)
     }
 }
@@ -106,7 +120,7 @@ pub struct Source {
     explicit: Option<(PathBuf, Option<String>, Option<usize>)>,
     selected: Definition,
     size: usize,
-    family: Option<Family>,
+    support: ChecksumSupport,
     reference: Option<(PathBuf, Vec<u8>)>,
 }
 
@@ -167,7 +181,7 @@ pub(crate) fn load_selected(
     let mut channels = Vec::new();
     let mut sections = Vec::new();
     let mut flags = BTreeMap::new();
-    let (selected, label, metadata, warnings) = match selected {
+    let (selected, label, metadata, mut warnings) = match selected {
         Definition::Xdf(mut def, path) => {
             let metadata = std::mem::take(&mut def.metadata)
                 .into_iter()
@@ -232,9 +246,12 @@ pub(crate) fn load_selected(
         .into_iter()
         .map(|(cat, desc)| (cat.unwrap_or_default(), desc.unwrap_or_default()))
         .unzip();
-    let family = selected.identify(&bytes)?;
+    let support = selected.identify(&bytes)?;
+    if let ChecksumSupport::Inspection(method) = &support {
+        warnings.push(format!("Read-only · Unsupported XML checksum method {method}. Checksums are unverified. Editing and saving are disabled."));
+    }
     let size = bytes.len();
-    let doc = selected.open(bytes)?;
+    let doc = selected.open(bytes, matches!(support, ChecksumSupport::Inspection(_)))?;
     let mut hidden = match &selected {
         Definition::Xml(defs) if defs.len() == 2 => {
             let (primary, secondary) = doc.tables().split_at(defs[0].tables.len());
@@ -270,7 +287,7 @@ pub(crate) fn load_selected(
         explicit: None,
         selected,
         size,
-        family,
+        support,
         reference: None,
     };
     if let Some(path) = reference {
@@ -280,6 +297,15 @@ pub(crate) fn load_selected(
 }
 
 impl Source {
+    pub fn read_only(&self) -> bool {
+        matches!(self.support, ChecksumSupport::Inspection(_))
+    }
+    fn family(&self) -> Option<Family> {
+        match self.support {
+            ChecksumSupport::Method(family) => family,
+            ChecksumSupport::Inspection(_) => None,
+        }
+    }
     pub fn recent(&self) -> Recent {
         Recent {
             path: self.path.clone(),
@@ -290,7 +316,7 @@ impl Source {
         self.stamp != stamp(&self.path)
     }
     pub fn maf_preset(&self) -> Option<&'static str> {
-        match self.family {
+        match self.family() {
             Some(Family::Ms41) => Some("MS41"),
             Some(Family::Ms43) => Some("MS43"),
             _ => None,
@@ -393,16 +419,19 @@ impl Source {
     pub fn reload(&mut self) -> Result<Document, String> {
         if let Some((path, id, frame)) = &self.explicit {
             let (mut source, doc) = load(path, &self.path, id.as_deref(), *frame, None)?;
+            if self.read_only() && !source.read_only() {
+                return Err("Read-only inspection changed. Reopen the image to edit it.".into());
+            }
             source.restore_reference(&doc, self);
             source.number = self.number;
             *self = source;
             return Ok(doc);
         }
         let bytes = read(&self.path)?;
-        if bytes.len() != self.size || self.selected.identify(&bytes)? != self.family {
+        if bytes.len() != self.size || self.selected.identify(&bytes)? != self.support {
             return Err("Image size or checksum family changed. Open the file again.".into());
         }
-        let doc = self.selected.open(bytes)?;
+        let doc = self.selected.open(bytes, self.read_only())?;
         self.stamp = stamp(&self.path);
         if let Some((path, _)) = self.reference.take() {
             // A missing or incompatible reference is requested again at Save.
@@ -412,6 +441,9 @@ impl Source {
     }
 
     pub fn attach_reference(&mut self, doc: &Document, path: &Path) -> Result<(), String> {
+        if self.read_only() {
+            return Err("Read-only inspection cannot use a checksum reference.".into());
+        }
         let full = read(path)?;
         checksum::validate_reference(doc.bytes(), &full)?;
         self.reference = Some((std::path::absolute(path).map_err(|e| e.to_string())?, full));
@@ -423,7 +455,7 @@ impl Source {
     }
 
     pub fn can_reference(&self) -> bool {
-        self.family == Some(Family::Ms43) && self.size == 0x10000
+        self.family() == Some(Family::Ms43) && self.size == 0x10000
     }
 
     pub fn needs_reference(&self) -> bool {
@@ -431,9 +463,9 @@ impl Source {
     }
 
     pub fn copy_to(&self, doc: &Document, destination: &Path) -> Result<String, String> {
-        self.check_reference(destination)?;
+        self.check_destination(destination)?;
         let output;
-        let bytes = if let Some(family) = self.family {
+        let bytes = if let Some(family) = self.family() {
             output = checksum::correct(family, doc.bytes(), self.reference_bytes())?;
             &output[..]
         } else {
@@ -443,7 +475,12 @@ impl Source {
         Ok(self.verification(bytes).0)
     }
 
-    fn check_reference(&self, destination: &Path) -> Result<(), String> {
+    fn check_destination(&self, destination: &Path) -> Result<(), String> {
+        if self.read_only() {
+            return Err(
+                "Read-only inspection. Saving is disabled for this XML checksum method.".into(),
+            );
+        }
         if self
             .reference
             .as_ref()
@@ -465,8 +502,8 @@ impl Source {
     ) -> Result<(), String> {
         // A Save As path has already gone through the native overwrite prompt.
         let destination = save_as.unwrap_or(&self.path);
-        self.check_reference(destination)?;
-        let method = self.family.map(|family| (family, self.reference_bytes()));
+        self.check_destination(destination)?;
+        let method = self.family().map(|family| (family, self.reference_bytes()));
         doc.persist(draft, raw, method, |candidate, baseline| {
             if save_as.is_some() {
                 write_file(destination, candidate)
@@ -489,14 +526,20 @@ impl Source {
             );
         }
         // As in Qt, the stored checksums describe the saved image until Save.
-        if self.family.is_some() && doc.dirty() {
+        if self.family().is_some() && doc.dirty() {
             return ("Checksum pending".into(), vec![]);
         }
         self.verification(doc.bytes())
     }
 
     fn verification(&self, bytes: &[u8]) -> (String, Vec<checksum::Region>) {
-        let Some(family) = self.family else {
+        if let ChecksumSupport::Inspection(method) = &self.support {
+            return (
+                format!("Read-only · Unsupported XML checksum method {method}"),
+                vec![],
+            );
+        }
+        let Some(family) = self.family() else {
             return ("No checksum method for this definition".into(), vec![]);
         };
         let report = checksum::report(family, bytes, self.reference_bytes());
@@ -524,6 +567,59 @@ mod tests {
       <table name="Value" category="Demo" description="Example" type="1D" storageaddress="08"><scaling expression="x*2" format="0"/></table>
       <table name="Identity" type="1D" storageaddress="00"/>
     </rom>"#;
+
+    #[test]
+    fn unsupported_xml_checksums_are_inspection_only_including_reload_and_copy() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("source.bin");
+        let dest = dir.path().join("copy.bin");
+        let def = dir.path().join("source.xml");
+        let input = XML.replace("</romid>", r#"</romid><checksum type="vendor"/>"#);
+        fs::write(&def, &input).unwrap();
+        let mut bytes = [0; 64];
+        bytes[..2].copy_from_slice(b"OK");
+        bytes[8] = 12;
+        fs::write(&path, bytes).unwrap();
+        let (mut src, mut doc) = load(&def, &path, None, None, None).unwrap();
+        assert!(src.read_only());
+        assert!(src.warnings.iter().any(|w| w.contains("vendor")));
+        assert!(src.status(&doc).0.contains("Read-only"));
+        assert_eq!(doc.read(Cell(0, 0)).unwrap().real, 24.);
+        assert!(doc.tables().iter().all(|t| t.locked));
+        assert!(doc.edit(Cell(0, 0), "26").is_err());
+        for output in [None, Some(dest.as_path())] {
+            assert!(
+                src.save(&mut doc, None, false, output)
+                    .unwrap_err()
+                    .contains("Read-only")
+            );
+        }
+        assert!(src.copy_to(&doc, &dest).is_err());
+        assert!(!dest.exists());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let mut reloaded = src.reload().unwrap();
+        assert!(reloaded.tables().iter().all(|t| t.locked));
+        assert!(src.save(&mut reloaded, None, true, None).is_err());
+        let (mut library, _) =
+            load_selected(parse(&def).unwrap(), &path, bytes.to_vec(), None).unwrap();
+        assert!(library.reload().unwrap().tables().iter().all(|t| t.locked));
+        for invalid in [
+            input.replace("vendor", "ms41"),
+            input.replace("vendor", "ms42"),
+            input.replace("vendor", "ms43"),
+            input.replace(">OK<", ">NO<"),
+            input.replace(">64<", ">32<"),
+            input.replace("address=\"08\"", "address=\"80\""),
+        ] {
+            fs::write(&def, invalid).unwrap();
+            assert!(load(&def, &path, None, None, None).is_err());
+            assert!(src.reload().is_err());
+        }
+        fs::write(&def, XML).unwrap();
+        assert!(src.reload().is_err());
+        assert!(src.read_only());
+        assert!(!load(&def, &path, None, None, None).unwrap().0.read_only());
+    }
 
     #[test]
     fn audit_recent_remembers_the_original_directory_for_image_and_definition() {

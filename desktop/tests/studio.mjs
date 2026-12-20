@@ -38,7 +38,17 @@ await runPilot(async page=>{
   const input=dialog.getByLabel("Local cell");
   await input.fill("9999");
   await key("Enter");
+  await button("3 limited").waitFor();
+  assert.deepEqual(await values(),["10","20","255","255","255"]);
+  for(const i of [2,3,4])assert.match(await cell(i).getAttribute("title"),/Requested 9999 → Stored 255/);
+  await key("Control+z");
+  await button("3 limited").waitFor({state:"hidden"});
+  assert.deepEqual(await values(),["10","20","30","30","30"]);
+  await cell(4).press("F2");
+  await input.fill("invalid");
+  await key("Enter");
   await dialog.getByRole("alert").waitFor();
+  assert.equal(await input.inputValue(),"invalid");
   await key("Escape");
   await input.waitFor({state:"hidden"});
   assert.deepEqual(await values(),["10","20","30","30","30"]);

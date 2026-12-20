@@ -1,6 +1,44 @@
 use suite_engine::logger::{Action, Interval, Recording, Replay};
 
 #[test]
+fn malformed_readings_keep_other_channels_and_timestamps_intact() {
+    let csv = "P8,Time (s),P9\nN/A,0,0\n2000,1,NaN\n,2,60\n";
+    let rec = Recording::from_csv(csv).unwrap();
+    let overview = rec.overview();
+    let warning = overview.csv_warning.unwrap();
+    assert!(warning.contains("2 invalid") && warning.contains("row 2") && warning.contains("P8"));
+    assert_eq!(rec.statistics()[0].count, 1);
+    assert_eq!(rec.statistics()[1].count, 2);
+    assert_eq!(rec.samples()[0].values["P9"], 0.);
+    assert!(!rec.samples()[0].values.contains_key("P8"));
+    assert_eq!(rec.samples()[2].timestamp_ms, 2000.);
+    let dir = tempfile::tempdir().unwrap();
+    let mut replay = Replay::demo(dir.path().to_owned()).unwrap();
+    let load = |text: &str| Action::LoadCsv { csv: text.into() };
+    let view = replay.update(load(csv)).unwrap();
+    assert_eq!(view.csv_warning.as_ref(), Some(&warning));
+    assert_eq!(
+        replay.update(Action::Step).unwrap().csv_warning,
+        Some(warning)
+    );
+    for bad in [
+        "Time,P8\nbad,111\n",
+        "Time,P8\n1,3,7\n",
+        "Time,P8\n1,3\n0,3\n",
+        "Time,P8,P8\n0,1,2\n",
+    ] {
+        assert!(replay.update(load(bad)).is_err());
+    }
+    assert!(
+        replay
+            .update(load("Time,P8\n0,1\n"))
+            .unwrap()
+            .csv_warning
+            .is_none()
+    );
+}
+
+#[test]
 fn recorded_intervals_are_exact_outside_the_live_window() {
     let dir = tempfile::tempdir().unwrap();
     let mut replay = Replay::demo(dir.path().to_owned()).unwrap();

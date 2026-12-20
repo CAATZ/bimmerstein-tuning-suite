@@ -42,12 +42,60 @@ pub(crate) fn time_column(headers: &csv::StringRecord) -> Result<(usize, f64), S
     Ok(time)
 }
 
+/// A bad measurement is a gap. Timestamps and channel identities still have to
+/// be unambiguous, since losing either would attach data to the wrong sample.
+#[derive(Default)]
+pub(crate) struct CsvReadings {
+    invalid: usize,
+    first: String,
+}
+
+impl CsvReadings {
+    pub fn parse(&mut self, text: &str, row: usize, channel: &str) -> Option<f64> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let value = text.parse::<f64>().ok().filter(|v| v.is_finite());
+        if value.is_none() {
+            if self.invalid == 0 {
+                self.first = format!(
+                    "row {row} · {}",
+                    channel.chars().take(60).collect::<String>()
+                );
+            }
+            self.invalid += 1;
+        }
+        value
+    }
+
+    pub fn warning(&self) -> Option<String> {
+        (self.invalid > 0).then(|| {
+            let noun = if self.invalid == 1 {
+                "reading"
+            } else {
+                "readings"
+            };
+            format!(
+                "{} invalid CSV {noun} left blank · First at {}",
+                self.invalid, self.first
+            )
+        })
+    }
+}
+
 pub enum Source {
     Idle,
     Demo,
     Live(Live),
-    Script { script: Script, json: String },
-    Csv(std::sync::Arc<Vec<Sample>>),
+    Script {
+        script: Script,
+        json: String,
+    },
+    Csv {
+        samples: std::sync::Arc<Vec<Sample>>,
+        warning: Option<String>,
+    },
 }
 
 impl Source {
@@ -58,7 +106,7 @@ impl Source {
             Self::Live(live) if live.config.simulation.is_some() => "DS2 simulation",
             Self::Live(_) => "Live DS2",
             Self::Script { .. } => "DS2 replay",
-            Self::Csv(_) => "CSV playback",
+            Self::Csv { .. } => "CSV playback",
         }
     }
 
@@ -93,6 +141,7 @@ impl Source {
             return Err("CSV needs a time column and at least one channel.".into());
         }
         let mut samples = Vec::new();
+        let mut quality = CsvReadings::default();
         for (i, row) in reader.records().enumerate() {
             let row = row.map_err(|e| e.to_string())?;
             let number = |s: &str| {
@@ -121,8 +170,8 @@ impl Source {
                 .enumerate()
                 .filter_map(|(i, v)| (i != clock).then_some(v));
             for (key, v) in channels.iter().zip(readings) {
-                if !v.trim().is_empty() {
-                    sample.values.insert(key.id.clone(), number(v)?);
+                if let Some(value) = quality.parse(v, i + 2, &key.id) {
+                    sample.values.insert(key.id.clone(), value);
                 }
             }
             samples.push(sample);
@@ -130,7 +179,13 @@ impl Source {
         if samples.is_empty() {
             return Err("CSV contains no samples.".into());
         }
-        Ok((Source::Csv(samples.into()), channels))
+        Ok((
+            Source::Csv {
+                samples: samples.into(),
+                warning: quality.warning(),
+            },
+            channels,
+        ))
     }
 
     pub fn demo() -> Result<Vec<Channel>, String> {
@@ -170,7 +225,7 @@ impl Source {
             Self::Idle => Err("Choose a logger source first.".into()),
             Self::Live(_) => Err("Use the live logger to acquire samples.".into()),
             Self::Script { script, .. } => script.poll(channels, memory, timestamp_ms),
-            Self::Csv(samples) => {
+            Self::Csv { samples, .. } => {
                 let raw = samples.get(index).ok_or("End of CSV")?;
                 Ok(Sample {
                     timestamp_ms: raw.timestamp_ms,

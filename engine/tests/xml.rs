@@ -99,6 +99,20 @@ fn unsupported_or_contradictory_checksum_type_does_not_fall_back_to_a_native_met
         let defs = xml::parse(&xml).unwrap();
         let def = xml::resolve(&defs, &bytes, None).unwrap();
         assert!(def.checksum_family(&bytes).is_err());
+        if ty == "custom" {
+            assert_eq!(
+                def.checksum_support(&bytes).unwrap(),
+                xml::ChecksumSupport::Inspection("custom".into())
+            );
+            let mut other = bytes.clone();
+            other[0x10] = 0;
+            assert!(def.checksum_support(&other).is_err());
+            assert!(def.checksum_support(&bytes[..100]).is_err());
+            let forced = defs.into_iter().nth(1).unwrap().force_load();
+            assert!(forced.checksum_support(&bytes).is_err());
+        } else {
+            assert!(def.checksum_support(&bytes).is_err());
+        }
     }
 }
 

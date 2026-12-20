@@ -168,5 +168,9 @@ pub(super) fn run(g: &Grid, input: &Grid, r: &Request) -> Result<Output> {
             values.push(v);
         }
     }
-    Ok(Output { values, marked })
+    Ok(Output {
+        values,
+        marked,
+        limited: vec![],
+    })
 }

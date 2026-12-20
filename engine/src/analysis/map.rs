@@ -10,6 +10,7 @@ pub struct Grid {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Output {
+    pub limited: Vec<super::LimitedCell>,
     pub values: Vec<f64>,
     pub marked: Vec<usize>,
 }
@@ -333,6 +334,7 @@ pub fn transform(input: &Grid, request: &Request) -> Result<Output> {
         return Err("Result exceeds the numeric range.".into());
     }
     Ok(Output {
+        limited: vec![],
         values: inverse.iter().map(|&i| values[i]).collect(),
         marked: inverse
             .iter()

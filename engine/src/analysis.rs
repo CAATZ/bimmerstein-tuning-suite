@@ -30,8 +30,38 @@ pub struct Request {
     pub maf: Option<MafRequest>,
 }
 
+/// Stored endpoints differ from ordinary rounding. Retain even unchanged endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LimitedCell {
+    pub index: usize,
+    pub requested: f64,
+    pub stored: f64,
+}
+
+pub(crate) fn data_code(
+    field: &crate::Field,
+    index: usize,
+    requested: f64,
+    limits: &mut Vec<LimitedCell>,
+) -> Result<i64> {
+    let (code, limited) = field.store_number(requested, false)?;
+    if limited {
+        limits.push(LimitedCell {
+            index,
+            requested,
+            stored: field.real(code),
+        });
+    }
+    Ok(code)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Preview {
+    pub calculated: Vec<f64>,
+    pub limited: Vec<LimitedCell>,
+    pub rounded_cells: Vec<usize>,
+    pub changed_cells: Vec<usize>,
+    pub blocked: Option<String>,
     pub source: Vec<f64>,
     pub values: Vec<f64>,
     pub x: Vec<f64>,
@@ -69,7 +99,7 @@ pub enum ResultAction {
     Redo,
 }
 
-type Delta = Vec<(usize, f64)>;
+type Delta = Vec<(usize, f64, Option<LimitedCell>)>;
 
 // Qt retains 100 states including the current one. Only changed cells need history.
 #[derive(Default, Debug, Clone)]
@@ -140,7 +170,18 @@ fn axis(doc: &Document, index: usize, horizontal: bool, len: usize) -> Result<Ve
 
 fn stage(doc: &Document, target: Target, value: &mut f64) -> Result<Option<(Target, i64)>> {
     let (field, _) = doc.table().locate(target)?;
+    // Breakpoints and already-converted values must be exactly representable.
     let raw = field.quantize_strict(*value)?;
+    stage_code(doc, target, raw, value)
+}
+
+fn stage_code(
+    doc: &Document,
+    target: Target,
+    raw: i64,
+    value: &mut f64,
+) -> Result<Option<(Target, i64)>> {
+    let (field, _) = doc.table().locate(target)?;
     let current = doc.read(target)?;
     let changed = current.raw != Some(raw);
     if changed && !current.editable {
@@ -227,6 +268,11 @@ fn prepare(doc: &Document, request: &Request, injector_flow: bool) -> Result<Pre
         usize::from((v - stored).abs() > 1e-12 * v.abs().max(stored.abs()).max(1.))
     };
     let mut p = Preview {
+        calculated: vec![],
+        limited: vec![],
+        rounded_cells: vec![],
+        changed_cells: vec![],
+        blocked: None,
         values: source.clone(),
         source,
         x,
@@ -349,9 +395,15 @@ fn prepare(doc: &Document, request: &Request, injector_flow: bool) -> Result<Pre
     p.axes_changed = p.edits.len();
     for (i, v) in p.values.iter_mut().enumerate() {
         let input = *v;
-        p.edits
-            .extend(stage(doc, Target::Cell(i / table.cols, i % table.cols), v)?);
-        p.rounded += rounded(input, *v);
+        let raw = data_code(&table.values, i, input, &mut p.limited)?;
+        if let Some(edit) = stage_code(doc, Target::Cell(i / table.cols, i % table.cols), raw, v)? {
+            p.edits.push(edit);
+            p.changed_cells.push(i);
+        }
+        if p.limited.last().is_none_or(|limit| limit.index != i) && rounded(input, *v) > 0 {
+            p.rounded += 1;
+            p.rounded_cells.push(i);
+        }
     }
     p.changed = p.edits.len();
     Ok(p)
@@ -410,11 +462,17 @@ fn review_operation(
             if operation == "smooth" && strength < 100 {
                 *value = grid.values[i] + (*value - grid.values[i]) * f64::from(strength) / 100.;
             }
+            let raw = data_code(field, i, *value, &mut out.limited)?;
             if doc.locks.is_empty() {
-                *value = field.real(field.quantize_strict(*value)?);
+                *value = field.real(raw);
             } else {
                 // Another table may lock individual cells through shared storage.
-                stage(doc, Target::Cell(i / table.cols, i % table.cols), value)?;
+                stage_code(
+                    doc,
+                    Target::Cell(i / table.cols, i % table.cols),
+                    raw,
+                    value,
+                )?;
             }
         }
     }
@@ -485,6 +543,9 @@ impl Preview {
         self.check_current(doc)?;
         let history = self.history.as_mut().ok_or("This preview is read-only.")?;
         let mut values = self.values.clone();
+        let mut limits = Vec::new();
+        let mut touched = Vec::new();
+        let mut restoring = false;
         if let ResultAction::Adjust {
             selected,
             operation,
@@ -496,7 +557,14 @@ impl Preview {
                 y: self.y.clone(),
                 values,
             };
-            grid.adjust(&self.table.values, selected, *operation, *amount)?;
+            grid.adjust(
+                &self.table.values,
+                selected,
+                *operation,
+                *amount,
+                &mut limits,
+            )?;
+            touched.extend_from_slice(selected);
             values = grid.values;
         } else if let ResultAction::Edit { changes } = &action {
             let field = &self.table.values;
@@ -505,7 +573,8 @@ impl Preview {
                 let cell = values
                     .get_mut(i)
                     .ok_or("Selection is outside the result.")?;
-                *cell = field.real(field.quantize_strict(value)?);
+                *cell = field.real(data_code(field, i, value, &mut limits)?);
+                touched.push(i);
                 selected.push(i);
             }
             // Qt uses the first physical copy on whole-grid paste. Partial edits
@@ -530,7 +599,10 @@ impl Preview {
             } else {
                 history.redo.last().ok_or("Nothing to redo.")?
             };
-            for &(i, value) in delta {
+            restoring = true;
+            for &(i, value, previous_limit) in delta {
+                touched.push(i);
+                limits.extend(previous_limit);
                 values[i] = value;
             }
         }
@@ -539,12 +611,29 @@ impl Preview {
         let cols = self.table.cols;
         let mut edits = Vec::new();
         let mut previous = Vec::new();
+        let old = self
+            .limited
+            .iter()
+            .map(|v| (v.index, *v))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut next = old.clone();
+        for i in touched {
+            next.remove(&i);
+        }
+        for v in limits {
+            if values[v.index] == v.stored {
+                next.insert(v.index, v);
+            }
+        }
         for (i, value) in values.iter_mut().enumerate() {
             if *value != self.values[i] {
                 edits.extend(stage(doc, Target::Cell(i / cols, i % cols), value)?);
-                if *value != self.values[i] {
-                    previous.push((i, self.values[i]));
+                if !restoring && next.get(&i).is_some_and(|v| v.stored != *value) {
+                    next.remove(&i);
                 }
+            }
+            if *value != self.values[i] || next.get(&i) != old.get(&i) {
+                previous.push((i, self.values[i], old.get(&i).copied()));
             }
         }
         if previous.is_empty() {
@@ -556,6 +645,16 @@ impl Preview {
         });
         self.edits.extend(edits);
         self.changed = self.edits.len();
+        self.changed_cells = self
+            .edits
+            .iter()
+            .filter_map(|(t, _)| match *t {
+                Target::Cell(r, c) => Some(r * cols + c),
+                _ => None,
+            })
+            .collect();
+        self.changed_cells.sort_unstable();
+        self.limited = next.into_values().collect();
         self.values = values;
         match action {
             ResultAction::Undo => {
@@ -581,6 +680,9 @@ impl Preview {
 /// Prepare raw changes through the usual document path so a composite edit has one Undo.
 pub fn apply(doc: &mut Document, p: &Preview) -> Result<()> {
     p.check_current(doc)?;
+    if let Some(reason) = &p.blocked {
+        return Err(reason.clone());
+    }
     // A matching, editable Studio Result still completes the review. Empty
     // groups leave both document history stacks intact.
     if p.edits.is_empty() && p.history.is_none() {

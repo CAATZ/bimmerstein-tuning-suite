@@ -3,11 +3,15 @@
 # Never modify a registry tarball. Use the pinned source URL for packages
 # distributed separately from the bundled archives.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutDir)
+param(
+    [Parameter(Mandatory)][string]$OutDir,
+    [string]$Target = 'x86_64-pc-windows-msvc'
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$target = 'x86_64-pc-windows-msvc'
+$arch = if ($Target.StartsWith('i686-')) { 'x86' } else { 'x64' }
+$legacy = $Target.Contains('-win7-')
 $dest = [IO.Path]::GetFullPath($OutDir)
 $notices = Join-Path $dest 'notices'
 $zip = Join-Path $dest 'Rust-dependencies.zip'
@@ -60,6 +64,8 @@ function Add-LicenseText([byte[]]$Bytes) {
 # These packages include unrelated contributor material. Keep the full
 # notice inventory and point directly to the exact locked sources.
 $registryOnly = @('brotli-decompressor','dom_query','flate2','icu_collections','memchr')
+# The release's shared dependency ZIP was prepared for x64.
+if ($arch -eq 'x86') { $registryOnly += 'windows_i686_msvc' }
 # Read the texts from the verified packages themselves, including nested notices.
 $rows = foreach ($id in ($packages.Keys | Sort-Object)) {
     $p = $packages[$id]
@@ -76,7 +82,7 @@ $rows = foreach ($id in ($packages.Keys | Sort-Object)) {
                 $entry.DataStream.CopyTo($buffer)
                 $refs += Add-LicenseText $buffer.ToArray()
                 $buffer.Dispose()
-            } elseif ($entry.Name -eq 'webview2-com-sys-0.39.1/x64/WebView2LoaderStatic.lib') {
+            } elseif ($entry.Name -eq "webview2-com-sys-0.39.1/$arch/WebView2LoaderStatic.lib") {
                 $loader = (Get-FileHash -InputStream $entry.DataStream).Hash
             }
         }
@@ -100,11 +106,26 @@ $rows = foreach ($id in ($packages.Keys | Sort-Object)) {
     } else { "crates/$id.crate" }
     [pscustomobject]@{name=$p.name;version=$p.version;license=$p.license;sha256=$p.sha256;notices=$refs -join ' ';source=$source}
 }
-if ($loader -ne '89C6B872783B8F6C3CEDBFF618ADB42082D455C615453AE10CFC753F1E8F25D8') {
+$sdk = '1.0.3800.47'
+$expected = @{
+    x64 = '89C6B872783B8F6C3CEDBFF618ADB42082D455C615453AE10CFC753F1E8F25D8'
+    x86 = '0513F7E61304321F2D91E1851475BE07E091042AA3640597E660608F72521E6C'
+}
+$noticeDir = "$root/docs/notices"
+if ($legacy) {
+    $sdk = '1.0.1518.46'
+    $expected = @{
+        x64 = 'CDD25193BB80A1128F9CD9867E901F9A9D746D8E49A82A326BABD0ABCE07DA05'
+        x86 = 'F8A29A46BD38CF41C361374EBF3D47BEAD974CAA57F1325337DD39523D313FE9'
+    }
+    $loader = (Get-FileHash -LiteralPath "$dest/portable/WebView2Loader.dll").Hash
+    $noticeDir = "$dest/portable/docs/notices"
+}
+if ($loader -ne $expected[$arch]) {
     throw 'Verify the static loader against its Microsoft.Web.WebView2 NuGet package.'
 }
 foreach ($name in 'webview2-rs-MIT.txt','WebView2-SDK-LICENSE.txt','WebView2-SDK-NOTICE.txt') {
-    Copy-Item -LiteralPath "$root/docs/notices/$name" -Destination $notices
+    Copy-Item -LiteralPath "$noticeDir/$name" -Destination $notices
 }
 Copy-Item -LiteralPath "$sysroot/share/doc/rust/COPYRIGHT-library.html" -Destination $notices
 Copy-Item -LiteralPath "$sysroot/share/doc/rust/licenses" -Recurse -Destination $notices
@@ -133,9 +154,9 @@ Additional notices for the versions in this distribution
 * The Rust WebView2 bindings use the same MIT license at both revisions.
   https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE
   https://github.com/wravery/webview2-rs/blob/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE
-* The x64 static loader matches Microsoft.Web.WebView2 SDK 1.0.3800.47.
+* The $arch loader matches Microsoft.Web.WebView2 SDK $sdk.
   WebView2-SDK-LICENSE.txt and WebView2-SDK-NOTICE.txt come from that SDK.
-  https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47
+  https://www.nuget.org/packages/Microsoft.Web.WebView2/$sdk
 "@ | Set-Content -LiteralPath "$notices/README.txt" -Encoding utf8
 
 $archive = [IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Create)

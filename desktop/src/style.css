@@ -266,7 +266,8 @@ aside p {color:var(--warn)}
   content:"";position:absolute;pointer-events:none;inset:1px;border:2px solid var(--change);
   background:linear-gradient(to var(--corner), transparent 50%,var(--change) 50%) var(--corner)/var(--marker) var(--marker) no-repeat;
 }
-.frame .scroll td.changed::before,.compact :is(.frame,.review) :is(td,th).changed::before {inset:0;border-width:1px;--marker:3px}
+/* The tightest grid reserves 3px on the right, including this 1px border. */
+.frame .scroll td.changed::before,.compact :is(.frame,.review) :is(td,th).changed::before {inset:0;border-width:1px;--marker:min(3px,var(--pad,3px) + 1px)}
 :is(.frame,.review) :is(td,th).changed:is([aria-selected=true],[tabindex="0"])::before {border-color:transparent}
 .frame :is(td,th) input {padding:0 1px;min-width:0}
 .frame td:has(input),.frame th:has(input) {z-index:3}
@@ -281,7 +282,7 @@ aside p {color:var(--warn)}
 .legend .unit {min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
 .legend button {padding:0;flex:none;width:var(--control-sm);height:var(--control-sm);background:none;border:0}
 /* The tab and frame caption already identify the table. */
-@container (width < 54em) or (height < 40em) {
+@container (width < 58em) or (height < 40em) {
   .frame .metadata:has(+ .verbs) {min-height:0;padding:var(--space-1) var(--space-2)}
   .frame .metadata:has(+ .verbs) h1 {font-size:1em}
 }
@@ -396,7 +397,8 @@ input[aria-invalid=true],.failed { background:#8f2327; color:white; }
 .failed { border-radius:3px; padding:2px 8px; white-space:normal; overflow-wrap:anywhere; }
 dialog {background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px}
 dialog::backdrop { background:#0008; }
-dialog label { display:block; margin:16px 0; }
+dialog:not([popover]) label { display:block; margin:16px 0; }
+dialog[popover]::backdrop {background:transparent}
 form > div { justify-content:flex-end; }
 .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:12px; }
 dialog .actions button, dialog :is(input:not([type=checkbox],[type=radio],[type=range]),select):not(table *) {min-height:var(--control-sm)}
@@ -417,3 +419,11 @@ dialog { max-width:min(92vw,55em); max-height:90vh; overflow:auto; overflow-wrap
 .comparison small {color:var(--dim)}
 th small {display:block}
 th.tracked::after {content:""; position:absolute; bottom:0; left:0; right:0; height:3px; background:#31b7ed}
+
+/* Mixes containing CSS variables become invalid at computed-value time in WebView2 109. */
+@supports not (color:color-mix(in srgb,black,white)) {
+  :root:not(.light,.contrast) {--hover:#353d48}
+  button:enabled:hover {border-color:var(--dim)}
+  button:disabled {color:var(--dim);border-color:var(--line)}
+  button[aria-pressed=true],.scroll th.crosshair {background:var(--hover)}
+}

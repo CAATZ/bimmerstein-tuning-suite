@@ -210,7 +210,10 @@ fn studio_adjust_sparse_values_rounds_and_steps_with_negative_scale() {
             [100., expected, 84., -410.]
         );
     }
-    assert!(adjust(&[1, 0], Add, 2.).is_err());
+    let limited = adjust_source(&doc, &source, &[1, 0], Add, 2.).unwrap();
+    assert_eq!(limited.values, [100., 92., 84., -410.]);
+    assert_eq!(limited.limited[0].requested, 102.);
+    assert_eq!(limited.limited[0].stored, 100.);
     assert!(adjust(&[0], Divide, 0.).is_err());
     assert!(adjust(&[1], Set, f64::NAN).is_err());
     assert!(adjust(&[], Add, 1.).is_err());
@@ -280,10 +283,12 @@ fn studio_adjust_result_uses_current_endpoints_and_generated_axes() {
         .unwrap();
     assert_eq!(p.values, [10., 20., 40., 60.]);
     assert_eq!(p.marked, [3]);
-    assert!(
-        p.revise(&doc, adjust(vec![1, 2], Operation::Multiply, 9.))
-            .is_err()
-    );
+    p.revise(&doc, adjust(vec![1, 2], Operation::Multiply, 9.))
+        .unwrap();
+    assert_eq!(p.values, [10., 180., 255., 60.]);
+    assert_eq!(p.limited[0].index, 2);
+    p.revise(&doc, ResultAction::Undo).unwrap();
+    assert!(p.limited.is_empty());
     p.revise(&doc, ResultAction::Undo).unwrap();
     assert_eq!(p.values, [10., 15., 25., 60.]);
     p.revise(&doc, adjust(vec![0], Operation::Add, 0.1))
@@ -362,7 +367,9 @@ fn studio_source_operations_detect_on_locked_tables_and_reject_invalid_proposals
     }
     // Extrapolating from 10 and 90 would produce -70 in unsigned storage.
     let steep = vec![0., 10., 90., 40.];
-    assert!(source_operation(&doc, steep, "repair", vec![0]).is_err());
+    let limited = source_operation(&doc, steep, "repair", vec![0]).unwrap();
+    assert_eq!(limited.limited[0].requested, -70.);
+    assert_eq!(limited.values[0], 0.);
     assert!(source_operation(&doc, source.clone(), "repair", vec![4]).is_err());
     assert!(source_operation(&doc, source, "edit", vec![1]).is_err());
     assert!(!doc.dirty());
@@ -473,16 +480,19 @@ fn studio_result_quantizes_before_mirroring_and_keeps_valid_history() {
     let doc = Document::new(vec![10, 20, 30, 30, 0, 10, 20, 20], curve()).unwrap();
     let mut p = preview(&doc, &request("edit")).unwrap();
     let edit = |changes| ResultAction::Edit { changes };
+    p.revise(&doc, edit(vec![(0, 1.), (1, 300.)])).unwrap();
+    assert_eq!(p.values, [1., 255., 30., 30.]);
+    assert_eq!(p.limited[0].requested, 300.);
+    p.revise(&doc, ResultAction::Undo).unwrap();
+    assert!(p.limited.is_empty());
+    p.revise(&doc, ResultAction::Redo).unwrap();
+    assert_eq!(p.limited[0].stored, 255.);
+    p.revise(&doc, ResultAction::Undo).unwrap();
     p.revise(&doc, edit(vec![(2, 32.2), (3, 31.9)])).unwrap();
     assert_eq!(p.values, [10., 20., 32., 32.]);
     assert_eq!(p.changed, 2);
     p.revise(&doc, ResultAction::Undo).unwrap();
-    for changes in [
-        vec![(2, 32.), (3, 31.)],
-        vec![(0, 1.), (1, 300.)],
-        vec![(4, 2.)],
-        vec![(0, f64::NAN)],
-    ] {
+    for changes in [vec![(2, 32.), (3, 31.)], vec![(4, 2.)], vec![(0, f64::NAN)]] {
         assert!(p.revise(&doc, edit(changes)).is_err());
     }
     p.revise(&doc, edit(vec![(0, 10.5)])).unwrap();
@@ -642,7 +652,7 @@ fn unchanged_studio_apply_requires_a_current_editable_result() {
 }
 
 #[test]
-fn proposal_quantization_is_strict_atomic_and_stale_safe() {
+fn proposal_limits_values_but_keeps_axes_strict_atomic_and_stale_safe() {
     let mut doc = Document::new(vec![0, 10, 20, 30, 0, 10, 20, 30], curve()).unwrap();
     let before = doc.bytes().to_vec();
     let mut r = Request {
@@ -673,7 +683,11 @@ fn proposal_quantization_is_strict_atomic_and_stale_safe() {
         source: vec![1.5, 2.5, 255.49, 255.51],
         ..request("edit")
     };
-    assert!(preview(&doc, &r).is_err());
+    let limited = preview(&doc, &r).unwrap();
+    assert_eq!(limited.values, [2., 2., 255., 255.]);
+    assert_eq!(limited.rounded, 3);
+    assert_eq!(limited.limited.len(), 1);
+    assert_eq!(limited.limited[0].index, 3);
     let r = Request {
         source: vec![1.5, 2.5, 255.49, 255.0],
         ..request("edit")
@@ -861,7 +875,12 @@ fn folded_alias_uses_voltage_grid_and_mode_switch() {
     let mode = suite_engine::analysis::maf_mode(&doc).unwrap();
     assert_eq!(mode.index, Some(2));
     assert!(mode.mismatch && mode.status.contains("Off"));
-    assert!(preview(&doc, &r).is_err());
+    let mut mismatch_request = r.clone();
+    mismatch_request.maf.as_mut().unwrap().multiplier = 2.;
+    let mismatch = preview(&doc, &mismatch_request).unwrap();
+    assert!(mismatch.blocked.is_some());
+    assert!(apply(&mut doc, &mismatch).is_err());
+    assert!(!doc.dirty());
     doc.select(2).unwrap();
     doc.edit(Target::Cell(0, 0), "On").unwrap();
     doc.select(0).unwrap();
@@ -882,7 +901,16 @@ fn folded_alias_uses_voltage_grid_and_mode_switch() {
         .is_err()
     );
     r.maf.as_mut().unwrap().multiplier = 2.;
-    assert!(preview(&doc, &r).is_err());
+    let capped = preview(&doc, &r).unwrap();
+    assert_eq!(capped.calculated[255], 510.);
+    assert_eq!(capped.limited.len(), 128);
+    assert_eq!(capped.limited[0].index, 128);
+    assert_eq!(capped.limited.last().unwrap().requested, 510.);
+    assert_eq!(capped.limited.last().unwrap().stored, 255.);
+    apply(&mut doc, &capped).unwrap();
+    assert_eq!(&doc.bytes()[126..130], &[252, 254, 255, 255]);
+    doc.undo().unwrap();
+    assert_eq!(&doc.bytes()[126..130], &[126, 127, 128, 129]);
     let input = r.maf.as_mut().unwrap();
     input.multiplier = 1.;
     input.source = vec![36.; 256];

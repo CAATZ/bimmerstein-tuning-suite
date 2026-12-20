@@ -74,12 +74,25 @@ await runPilot(async (page,dir)=>{
   await action("Retry");
   await manager.getByText(/Empty catalog/).waitFor();
   await button(manager,"Import…").click({trial:true});
-  await manager.locator('input[type=file]').setInputFiles({
+  const importSamples=()=>manager.locator('input[type=file]').setInputFiles({
     name:"samples.json",mimeType:"application/json",
-    buffer:Buffer.from(JSON.stringify({catalog_version:"v1",records:entries}))
+    buffer:Buffer.from(JSON.stringify({catalog_version:"v1",records:[null,...entries,entries[0]]}))
   });
+  const review=page.getByRole("dialog",{name:"Review transfer import"});
+  await importSamples();
+  await review.getByText(/3 valid · 1 invalid · 1 duplicate/).waitFor();
+  await button(review,"Cancel").click();
+  assert.equal(await list.locator("option").count(),0);
+  await importSamples();
+  await button(review,"Import 3").click();
   await cells.nth(255).filter({hasText:"255.00"}).waitFor();
   assert.equal(await diameter.inputValue(),"2.5");
+  await importSamples();
+  assert.ok(await button(review,"Import 0").isDisabled());
+  await review.getByRole("checkbox",{name:/Replace 3/}).check();
+  assert.ok(await button(review,"Import 3").isEnabled());
+  await button(review,"Cancel").click();
+  assert.equal(await disk(),empty);
   await manager.getByLabel("Find transfer").fill("transfer 1");
   assert.equal(await list.locator("option").count(),1);
   await manager.getByLabel("Find transfer").clear();

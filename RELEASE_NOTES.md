@@ -1,19 +1,25 @@
-# BimmerStein Tuning Suite 0.2.0 Beta 1 · Rust Preview
+# BimmerStein Tuning Suite 0.2.0 Beta 2 · Rust Preview
 
-The first Rust preview introduces a redesigned workspace for editing maps and reviewing logs. Open a table beside its 3D surface, compare the same map across ROMs, or save a group of windows to reopen on another file.
-
-The preview runs on Windows 10 and 11 x64. It keeps its own settings and can run alongside the Python edition. No Python installation is required.
+Beta 2 shows where your calculated airflow curve reaches the table limit. See the first affected voltage, compare curves and decide whether to apply the capped values or revise your setup.
 
 ## What’s new
 
-- **Flexible layouts** — Let the editor arrange windows automatically or drag a divider to give a map more room. Switch to **Freeform** and back without losing pane order or divider positions. **Fit** keeps more cells visible in compact windows.
-- **Faster navigation** — Press **Ctrl+K** to find a table across open ROMs or **Ctrl+P** to search commands. Compare tables within a ROM or across files, inspect byte differences and preview imports.
-- **Map Studio** — Edit cells, resample axes and inspect linked curves and 3D surfaces. In **Split view**, link the selection across Source and Result, then check **Difference** before applying changes.
-- **Redesigned Logger** — Customize gauges, inspect a CSV interval at full resolution and export plots. Dyno and elapsed-time capture keep running while you switch tabs.
+- **Airflow scaling** highlights every limited point and shows the requested and stored values side by side. Undo the entire change in one step.
+- **Map Studio** distinguishes limited cells from rounding in edits, resampling and repairs. Review the exact stored result before applying it to the ROM.
+- **Compare and import** lets you compare raw BINs without definitions, choose the donor table and review resampled values. Open files with unsupported XML checksum methods for read-only inspection.
+- **Logger** keeps valid CSV channels when individual readings are malformed. Analyze fixed file selections during playback, choose optional filters and review custom correction targets. Limited injector changes require confirmation.
+- **File recovery** lets you skip a failed save while keeping that ROM open.
+- **Software updates** in the Help menu checks for a newer version once a day by default. Automatic downloads are optional. Installation always asks first.
 
 ## Getting started
 
-Choose the **Setup.exe** download for a per-user installation or extract the **Windows x64 portable ZIP** and run `BimmerStein-Tuning-Suite.exe`. Both packages are unsigned, require Microsoft Edge WebView2 Runtime and share the same Rust profile.
+**Upgrading from Beta 1?** Download Beta 2 manually once. Close the editor and Logger before installing. Keep a backup of your files and settings.
+
+- **Windows 10 or 11, 64-bit** — Run the `windows-x64` installer or extract the entire x64 portable ZIP into a fresh folder and run `BimmerStein-Tuning-Suite.exe`.
+- **Windows 10, 32-bit** — Run the `windows-x86` installer.
+- **Windows 7 SP1, experimental** — Choose the matching `win7` installer. These builds require the Universal C Runtime and WebView2 109. Native Windows 7 operation remains unverified.
+
+Setup installs for your Windows account. All builds require Microsoft Edge WebView2 Runtime and share the same Rust profile. The executables are unsigned. The in-app updater verifies signed release information and checks the downloaded package before use.
 
 To explore without a vehicle, run `.\BimmerStein-Tuning-Suite.exe --demo` in PowerShell from the application folder. Press **Ctrl+L** for Logger and choose **More sources → Demo data**. Open **Help → User Manual** for the offline guide.
 

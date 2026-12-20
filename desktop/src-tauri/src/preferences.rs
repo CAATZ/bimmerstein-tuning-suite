@@ -89,6 +89,7 @@ fn legacy_editor() -> Editor {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Config {
+    updates: UpdatePrefs,
     #[serde(default = "legacy_editor")]
     editor: Editor,
     definitions: Vec<PathBuf>,
@@ -321,6 +322,11 @@ impl Store {
             .map_err(|e| format!("Could not save preferences. {e}"))
     }
 
+    fn save_updates(&mut self, updates: UpdatePrefs) -> Result<(), String> {
+        let before = std::mem::replace(&mut self.config.updates, updates);
+        self.save().inspect_err(|_| self.config.updates = before)
+    }
+
     fn save_editor(&mut self, editor: Editor) -> Result<(), String> {
         let previous = std::mem::replace(&mut self.config.editor, editor);
         self.save().inspect_err(|_| self.config.editor = previous)
@@ -364,6 +370,40 @@ impl Store {
     }
 }
 pub type Settings = Mutex<Store>;
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct UpdatePrefs {
+    automatic: bool,
+    download: bool,
+    checked: u64,
+    attempted: u64,
+    target: String,
+}
+
+impl Default for UpdatePrefs {
+    fn default() -> Self {
+        Self {
+            automatic: true,
+            download: false,
+            checked: 0,
+            attempted: 0,
+            target: String::new(),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn update_preferences(
+    settings: State<Settings>,
+    prefs: Option<UpdatePrefs>,
+) -> Result<UpdatePrefs, String> {
+    let mut store = settings.lock().map_err(|_| "Settings unavailable.")?;
+    if let Some(next) = prefs {
+        store.save_updates(next)?;
+    }
+    Ok(store.config.updates.clone())
+}
 #[tauri::command]
 pub fn dashboard(
     settings: State<Settings>,
@@ -483,6 +523,27 @@ pub fn apply_definitions(settings: State<Settings>, order: Vec<usize>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upgrades_default_to_daily_notices_without_opted_out_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{"definitions":["saved.xml"]}"#,
+        )
+        .unwrap();
+        let mut s = Store::load(dir.path());
+        assert!(s.config.updates.automatic);
+        assert!(!s.config.updates.download);
+        s.save_updates(UpdatePrefs {
+            automatic: false,
+            ..Default::default()
+        })
+        .unwrap();
+        s.remember_size((1000, 750)).unwrap();
+        let restored = Store::load(dir.path());
+        assert!(!restored.config.updates.automatic);
+        assert_eq!(restored.config.definitions, [PathBuf::from("saved.xml")]);
+    }
     #[test]
     fn recording_directory_persists_and_survives_unrelated_preferences() {
         let dir = tempfile::tempdir().unwrap();

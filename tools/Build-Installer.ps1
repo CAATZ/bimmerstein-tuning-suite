@@ -1,11 +1,19 @@
 #Requires -Version 7.3
 # Package the same Windows application that was built by Build-Portable.ps1.
 [CmdletBinding()]
-param([string]$CompilerPath = 'ISCC.exe')
+param(
+    [string]$CompilerPath = 'ISCC.exe',
+    [ValidateSet('windows-x64','windows-x86','win7-x64-experimental','win7-x86-experimental')]
+    [string]$Platform = 'windows-x64',
+    [string]$OutputRoot
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root 'release'
+$out = if ($OutputRoot) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+} else { Join-Path $root 'release' }
+if ($Platform -ne 'windows-x64') { $out = Join-Path $out $Platform }
 $app = Join-Path $out 'portable'
 $config = Get-Content -Raw "$root/desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
 $version = $config.version
@@ -14,9 +22,11 @@ if ($config.identifier -ne 'com.bimmerstein.tuningsuite.rust' -or
     throw 'Expected a Rust preview build.'
 }
 $numericVersion = "$($Matches[1]).$($Matches[2])"
-$name = "BimmerStein-Tuning-Suite-$version-windows-x64"
+$name = "BimmerStein-Tuning-Suite-$version-$Platform"
 $setup = "$out/$name-Setup.exe"
-if (Test-Path -LiteralPath $setup) { throw "Installer already exists at $setup." }
+if ((Test-Path -LiteralPath $setup) -or (Test-Path -LiteralPath "$setup.sha256")) {
+    throw "Installer or checksum already exists at $setup."
+}
 if ((Get-Item -LiteralPath "$app/BimmerStein-Tuning-Suite.exe").VersionInfo.ProductVersion -ne $version) {
     throw 'Build the matching portable release first.'
 }
@@ -39,7 +49,10 @@ try {
     }
 } finally { $zip.Dispose() }
 
-& $CompilerPath /Q "/DAppVersion=$version" "/DNumericVersion=$numericVersion" "/F$name-Setup" "$root/packaging/preview.iss"
+$defines = @()
+if ($Platform.Contains('-x86')) { $defines += '/DWin32Build' }
+if ($Platform.StartsWith('win7-')) { $defines += '/DLegacyBuild' }
+& $CompilerPath /Q @defines "/DAppVersion=$version" "/DNumericVersion=$numericVersion" "/DPayload=$app" "/O$out" "/F$name-Setup" "$root/packaging/preview.iss"
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw 'Inno Setup compilation failed.' }
 (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() + "  $name-Setup.exe" |
     Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
