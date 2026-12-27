@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.3"><strong>Download Rust Preview</strong></a>
+  <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4"><strong>Download Rust Preview</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/USER_GUIDE.md">User Manual</a>
   &nbsp;&middot;&nbsp;
@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <code>0.2.0 Beta 3</code>&nbsp;&nbsp;
+  <code>0.2.0 Beta 4</code>&nbsp;&nbsp;
   <code>Windows x64</code>&nbsp;&nbsp;
   <code>Windows x86</code>&nbsp;&nbsp;
   <code>GPL-3.0-or-later</code>
@@ -43,22 +43,26 @@ Its source remains on `main` for existing users.
 
 ## Beta release
 
-**0.2.0 Beta 3 · Rust Preview** keeps your grid in place as you switch between values,
-absolute differences and percentages. Hover or select a cell for the full comparison.
-Review your local edits, jump between changed cells and breakpoints, then return to the
-paired BIN. Map Studio protects unsaved breakpoints and Logger keeps fixed CSV selections
-available for analysis after you stop playback.
+**0.2.0 Beta 4 · Rust Preview** keeps matching maps aligned when you compare two BINs.
+Choose **Shared scale** and **Fit** to line up rows and columns in both windows.
+For a closer look at one map, turn off **Shared scale** and leave **Link selection** on
+to follow the same cells at different zoom levels. Map Studio aligns Source and Result
+in **Split view**, and Logger can fit the time axis to readings from both CSV files.
 
-From Beta 2, choose **Help → Software updates…** or download the matching package.
+Click a parameter again in the ROM tree to close its table. Applied edits stay in the
+open ROM. When several BINs are open, selecting a section or category also selects
+its ROM for **Save**. Check the filename and R number in the toolbar before saving.
+
+From Beta 2 or Beta 3, choose **Help → Software updates…** or download the matching package.
 Beta 1 users can upgrade directly with a manual download. Installation asks for confirmation.
 
-[Beta 3 release notes and downloads](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.3)
+[Beta 4 release notes and downloads](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4)
 
 | Windows | Installer | Portable |
 | --- | --- | --- |
-| Windows 10 or 11 · 64-bit | [Setup x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.3/BimmerStein-Tuning-Suite-0.2.0-beta.3-windows-x64-Setup.exe) | [ZIP x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.3/BimmerStein-Tuning-Suite-0.2.0-beta.3-windows-x64.zip) |
-| Windows 10 · 32-bit | [Setup x86](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.3/BimmerStein-Tuning-Suite-0.2.0-beta.3-windows-x86-Setup.exe) | — |
-| Windows 7 SP1 · Experimental | [Setup x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.3/BimmerStein-Tuning-Suite-0.2.0-beta.3-win7-x64-experimental-Setup.exe) · [Setup x86](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.3/BimmerStein-Tuning-Suite-0.2.0-beta.3-win7-x86-experimental-Setup.exe) | — |
+| Windows 10 or 11 · 64-bit | [Setup x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-windows-x64-Setup.exe) | [ZIP x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-windows-x64.zip) |
+| Windows 10 · 32-bit | [Setup x86](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-windows-x86-Setup.exe) | — |
+| Windows 7 SP1 · Experimental | [Setup x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-win7-x64-experimental-Setup.exe) · [Setup x86](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-win7-x86-experimental-Setup.exe) | — |
 
 Run Setup for your Windows account, or extract the entire portable ZIP and open
 `BimmerStein-Tuning-Suite.exe`. The packages are unsigned and require WebView2.
@@ -92,7 +96,7 @@ were tested on Windows 11. Native Windows 7 and 32-bit Windows installations rem
   and axes with repeated edge padding or resample to the destination breakpoints. Check rounding
   and shared fields, then apply the import as one undoable edit.
 - In **Map Studio**, expand padded tables, resample editable axes, repair anomalies, and smooth
-  values. Link the two panes in **Split view** to check the same cells before applying changes.
+  values. Scroll either grid in **Split view** to check the same cells before applying changes.
 - Scale a 256-value MAF table from the current curve or a saved transfer function. Choose
   MS41, MS43, or custom electrical inputs and review the flow curve before applying it.
 
@@ -134,8 +138,8 @@ pwsh -NoProfile -File ./tools/Build-Portable.ps1
 .\release\portable\BimmerStein-Tuning-Suite.exe --demo
 ```
 
-The [source ZIP](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.3/BimmerStein-Tuning-Suite-0.2.0-beta.3-source.zip)
-includes build instructions for all four Windows targets. The [release](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.3)
+The [source ZIP](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-source.zip)
+includes build instructions for all four Windows targets. The [release](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4)
 includes dependency archives and SHA-256 checksums for all packages.
 
 Run `.\suite.exe --help` from the application folder to list the available commands.
@@ -152,7 +156,7 @@ updates the input file in place.
 
 - [Rust user manual](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/USER_GUIDE.md) · Also available offline under **Help → User Manual**
 - [Build and installer instructions](https://github.com/CAATZ/bimmerstein-tuning-suite/blob/rust-preview/docs/BUILD.md)
-- [Beta 3 release notes and known limitations](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.3)
+- [Beta 4 release notes and known limitations](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4)
 - [Report a bug or request a feature](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
 
 Include the edition and version, Windows version, display scaling, theme, ECU or ROM version,
