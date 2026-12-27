@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="resources/icons/app.svg" alt="BimmerStein Tuning Suite logo" width="160">
+  <img src="manual/images/bimmerstein-logo.png" alt="BimmerStein Tuning Suite logo" width="160">
 </p>
 
 <h1 align="center">BimmerStein Tuning Suite</h1>
