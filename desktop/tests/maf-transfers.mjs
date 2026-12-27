@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile,writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { results, runPilot, scale } from "./pilot.mjs";
+import { results, runPilot, scale, showTable } from "./pilot.mjs";
 
 await runPilot(async (page,dir)=>{
   page.setDefaultTimeout(5000);
@@ -20,7 +20,7 @@ await runPilot(async (page,dir)=>{
   const studio=page.getByRole("dialog",{name:"Map Studio"});
   const source=studio.getByLabel("Transfer source");
   const openScaling=async()=>{
-    await page.getByTestId("table-2-0").click();
+    await showTable(page,2,0);
     await page.keyboard.press("Control+Shift+m");
     await button(studio,"MAF scaling").click();
     await source.locator("option[value='current']").waitFor({state:"attached"});

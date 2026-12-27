@@ -94,7 +94,10 @@
     switchHeight = $state(0);
     zoom = $state<number>(); // No manual override means Fit.
     size = $derived(windowSize(this,this===currentTab));
-    gridSize = $derived(fitGrid(this.size,this.gridWidth,this.gridHeight,this.zoom,this.clientWidth,this.clientHeight));
+    gridSize = $derived.by(():ReturnType<typeof fitGrid>=>{
+      if((this===currentTab || this===peer) && sharedGrid)return sharedGrid;
+      return fitGrid(this.size,this.gridWidth,this.gridHeight,this.zoom,this.clientWidth,this.clientHeight);
+    });
     constructor(doc:View) {
       this.view=doc;
       this.id=doc.id;
@@ -279,6 +282,7 @@
   }
 
   function zoomGrid(t:Tab,by:number|"fit") {
+    if(t===peer && currentTab && sharedGrid)t=currentTab;
     t.zoom=by==="fit"?undefined:by?Math.min(220,Math.max(t.gridSize.minimum,t.gridSize.zoom+by)):100;
     if(t===currentTab)void tick().then(()=>document.querySelector<HTMLElement>(".frame.active [aria-current=true]")?.scrollIntoView({block:"nearest",inline:"nearest"}));
   }
@@ -653,15 +657,66 @@
     }
     status="No differences in this table";
   }
+  // A receiving pane can clamp or snap the mirrored offset. Don't send it back.
+  const mirrored=new WeakMap<HTMLDivElement,{left:number;top:number}>();
+  function gridScrolled(tab:Tab){
+    const node=tab.scroll;
+    if(!node)return;
+    const last=mirrored.get(node);
+    mirrored.delete(node);
+    if(last && last.left===node.scrollLeft && last.top===node.scrollTop)return;
+    syncScroll(tab);
+  }
   function syncScroll(tab:Tab){
-    if(!peer||!currentTab||!linkSelection||tab!==currentTab || !tab.scroll||!peer.scroll)return;
-    const node=tab.scroll,other=peer.scroll;
-    other.scrollLeft=node.scrollLeft;
-    other.scrollTop=node.scrollTop;
+    if(!peer||!currentTab||!linkSelection||!pairedGrids)return;
+    const target=tab===currentTab?peer:tab===peer?currentTab:undefined;
+    if(!target)return;
+    const node=tab.scroll,other=target.scroll;
+    if(!node||!other)return;
+    let left=node.scrollLeft,top=node.scrollTop;
+    if(!linkScale){
+      // Match the first visible column and fractional row across independent zooms.
+      const from=tab.gridSize,to=target.gridSize;
+      top=top/from.row*to.row;
+      const first=Math.max(0,from.edges.findIndex(edge=>edge>node.scrollLeft+1)-1);
+      left=to.edges[first];
+      // A larger reference can show fewer cells. Keep a visible cursor in view
+      // even when the active map fits completely and never emits a scroll event.
+      if(currentTab.hasCursor){
+        const {row,col}=pos;
+        if(row!==null && row*from.row>=node.scrollTop-1 &&
+          (row+1)*from.row<=node.scrollTop+node.clientHeight-tab.size.head+1)
+          top=Math.max(top,(row+1)*to.row+target.size.head-other.clientHeight);
+        if(col!==null && from.edges[col]>=node.scrollLeft-1 &&
+          from.edges[col+1]<=node.scrollLeft+node.clientWidth-from.side+1){
+          const minimum=to.edges[col+1]+to.side-other.clientWidth;
+          if(minimum>left)left=to.edges.find(x=>x>=minimum)??to.edges[col];
+        }
+      }
+    }
+    if(other.scrollLeft===left && other.scrollTop===top)return;
+    other.scrollTo(left,top);
+    mirrored.set(other,{left:other.scrollLeft,top:other.scrollTop});
   }
   $effect(()=>{
     if(!peer||!currentTab)return;
     if(linkScale){peer.zoom=currentTab.zoom;peer.raw=raw;}
+  });
+  const pairedGrids=$derived(!focus && numeric && currentTab && peer && currentTab.kind===peer.kind &&
+    currentTab.placement.mode==="normal" && peer.placement.mode==="normal");
+  const sharedGrid=$derived.by(()=>{
+    const a=currentTab,b=peer;
+    if(!linkScale || !pairedGrids || !a || !b)return;
+    // A long value can occur in a different column on each side. Fit their
+    // combined requirements once, keeping both sets of labels and values local.
+    const size={...a.size,side:Math.max(a.size.side,b.size.side),
+      headers:a.size.headers.map((w,i)=>Math.max(w,b.size.headers[i])),
+      content:a.size.content.map((w,i)=>Math.max(w,b.size.content[i]))};
+    return fitGrid(size,Math.min(a.gridWidth,b.gridWidth),Math.min(a.gridHeight,b.gridHeight),
+      a.zoom,Math.min(a.clientWidth,b.clientWidth),Math.min(a.clientHeight,b.clientHeight));
+  });
+  $effect(()=>{
+    if(currentTab && (sharedGrid || !linkScale))syncScroll(currentTab);
   });
   const sharedRange=$derived.by(()=>{
     if(!linkScale||!peer||!compare||!numeric)return;
@@ -1150,19 +1205,27 @@
     });
   }
 
-  async function show(doc:View,index=doc.active,chart=false) {
+  async function show(doc:View,index=doc.active,action:"open"|"toggle"|"chart"="open") {
     if(busy)return false;
     const fromTree=!!document.activeElement?.closest("nav");
     if(draft!==null){
       if(!await commitDraft())return false;
       doc=docs[doc.id];
     }
+    // Only direct tree activations toggle. A chart can outlive its table.
+    if(action==="toggle"){
+      const i=tabs.findIndex(tab=>tab.id===doc.id && tab.index===index);
+      if(i>=0){
+        closeTab(i);
+        return true;
+      }
+    }
     busy=true;
     error="";
     try{
       activity="Opening "+doc.tables[index].name+"…";
       const fresh=index===doc.active?doc:await apply(doc,{kind:"select",index});
-      present(fresh,chart,fromTree);
+      present(fresh,action==="chart",fromTree);
       return true;
     }catch(e){error=String(e);return false;}
     finally{busy=false;}
@@ -1360,7 +1423,7 @@
   }
   async function raiseChart(tab:Tab,point?:Position) {
     if(tab!==currentTab || draft!==null){
-      activation ??= show(docs[tab.id],tab.index,true);
+      activation ??= show(docs[tab.id],tab.index,"chart");
       const ok=await activation;
       activation=undefined;
       if(!ok || tab!==currentTab)return false;
@@ -2054,7 +2117,7 @@
     aria-label={label + " " + (detail || (rawCell?"raw ":"")+caption) + (v.change ? ", raw "+v.change+" from original" : "")}
     data-direction={tab.displayMode==="Values"?diff?.direction:undefined}
     class:linked={!current && linkSelection && peer===tab && currentTab?.hasCursor && inSelection(p)}
-    class:crosshair={axis && (current || linkSelection&&peer===tab) && tab.hasCursor && (p.row===null ? pos.col===p.col : pos.row===p.row)}
+    class:crosshair={axis && (current || linkSelection&&peer===tab) && currentTab?.hasCursor && (p.row===null ? pos.col===p.col : pos.row===p.row)}
     class:tracked={current && axis && (p.row===null ? overlay[1]?.nearest===p.col : overlay[2]?.nearest===p.row)}
     class:changed={!!v.change} data-change={v.change} aria-readonly={!v.editable}
     title={detail??(axis?rawCell?formatValue(v,false):caption:(v.real+" "+tab.unit).trim()+(v.raw!==null?" · raw "+v.raw:""))}
@@ -2203,7 +2266,8 @@
             bind:place={tab.placement} layer={tab.layer} icon={icons[entry.kind]}
             slot={tabs.slice(0,i).filter(t=>t.placement.mode==="minimized").length}
             testid={"window-"+tab.id+"-"+tab.index} raise={()=>activate(i)} minimize={()=>minimize(i)} close={()=>closeTab(i)}>
-            <div class="metadata" bind:clientHeight={tab.titleHeight}>
+            <div class="metadata" bind:clientHeight={tab.titleHeight}
+              style:margin-bottom={sharedGrid && (current || tab===peer) ? Math.max(currentTab!.titleHeight,peer!.titleHeight)-tab.titleHeight+"px" : undefined}>
               <TableHeader view={doc}/>
             </div>
             {#if size.numeric}
@@ -2240,7 +2304,7 @@
               {:else if size.numeric}
                 {@const common=sharedRange && (current||tab===peer)?sharedRange:undefined}
                 {@const {min,max,minLabel,maxLabel}=common??size}
-                {@const columns=tab.gridSize.columns}
+                {@const {columns,side}=tab.gridSize}
                 {@const delta=tab.delta?.issue?undefined:tab.delta}
                 {@const counts=current?raw:tab.raw}
                 {@const xTitle=axisTitle(doc,true,counts)}
@@ -2257,15 +2321,15 @@
                     <div class="axis vertical" title={yTitle} style:--head={size.head+"px"}
                       style:--rows={doc.cells.length*tab.gridSize.row+"px"}>{yTitle}</div>
                   {/if}
-                  <div class="scroll" bind:this={tab.scroll} use:protectGridEdges={columns} onscroll={()=>syncScroll(tab)} onwheel={e=>{if(e.ctrlKey){e.preventDefault();zoomGrid(tab,e.deltaY<0?10:-10);}}}
+                  <div class="scroll" bind:this={tab.scroll} use:protectGridEdges={columns} onscroll={()=>gridScrolled(tab)} onwheel={e=>{if(e.ctrlKey){e.preventDefault();zoomGrid(tab,e.deltaY<0?10:-10);}}}
                     bind:offsetWidth={tab.gridWidth} bind:offsetHeight={tab.gridHeight}
                     bind:clientWidth={tab.clientWidth} bind:clientHeight={tab.clientHeight}
-                    style:--pad={tab.gridSize.padding+"px"} style:--font={tab.gridSize.font+"px"} style:--row={tab.gridSize.row+"px"} style:--head={size.head+"px"} style:--side={size.side+"px"}>
+                    style:--pad={tab.gridSize.padding+"px"} style:--font={tab.gridSize.font+"px"} style:--row={tab.gridSize.row+"px"} style:--head={size.head+"px"} style:--side={side+"px"}>
                     <table role="grid" aria-label={doc.table+" ("+(counts?"raw":doc.unit)+")"}
-                      style:width={columns.reduce((a,b)=>a+b,size.side)+"px"}
+                      style:width={columns.reduce((a,b)=>a+b,side)+"px"}
                       onkeydown={navigate} onpaste={paste} oncopy={copy}>
                       <colgroup>
-                        <col style:width={size.side+"px"}/>
+                        <col style:width={side+"px"}/>
                         {#each columns as col}<col style:width={col+"px"}/>{/each}
                       </colgroup>
                       <thead><tr><th scope="col"></th>

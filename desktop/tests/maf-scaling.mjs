@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {mkdtempDisposable, readFile, writeFile} from "node:fs/promises";
 import {join} from "node:path";
-import {results, runPilot, scale} from "./pilot.mjs";
+import {results, runPilot, scale, showTable} from "./pilot.mjs";
 
 await using dir=await mkdtempDisposable(join(results,"MAF scaling "));
 const def=join(dir.path,"sample.xml"), bin=join(dir.path,"sample.bin");
@@ -58,7 +58,7 @@ await runPilot(async page=>{
   }
   async function open(index){
     await page.getByRole("searchbox").fill(index===0?"MAF":"Manual");
-    await page.getByTestId("table-0-"+index).click();
+    await showTable(page,0,index);
     await page.getByTestId("window-0-"+index).getByTestId("cell-0-0").click();
     await page.keyboard.press("Control+Shift+m");
     await studio.getByRole("button",{name:"MAF scaling",exact:true}).click();

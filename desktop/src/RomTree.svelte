@@ -3,7 +3,7 @@
   import {parameterKey,hex,type Entry,type View} from "./document";
   let {docs, favorites=$bindable([]), pin, shown, selected, disabled, choose, show, level = $bindable(5)}: {
     favorites:string[];pin?:(()=>void); docs:View[]; shown:number; selected:number; disabled:boolean; level?:number;
-    choose:(id:number)=>void; show:(doc:View,index:number)=>void;
+    choose:(id:number)=>void; show:(doc:View,index:number,action?:"toggle")=>void;
   } = $props();
   let filter = $state("");
   let scope=$state("All"),regex=$state(false);
@@ -19,12 +19,12 @@
   }
   let descriptions=$state.raw<string[][]>([]);
   let descriptionRevision=$state(0);
-  const searching=$derived(!!filter);
+  // Search and tooltips share the same descriptions across edits and filters.
   const directory=$derived(docs.map(d=>d.tables.length+"|"+d.path+"|"+d.definition).join("\n"));
   $effect(()=>{
-    void directory;
     void descriptionRevision;
-    if(!searching){descriptions=[];return;}
+    descriptions=[];
+    if(!directory)return;
     let live=true;
     invoke<string[][]>("table_descriptions").then(rows=>{if(live)descriptions=rows;}).catch(()=>{if(live)descriptions=[];});
     return ()=>{live=false;};
@@ -37,12 +37,15 @@
   // Only mount expanded branches for large definition libraries.
   let expanded=$state<Record<string,boolean>>({});
   let branches:HTMLDivElement;
+  function toggleGroup(id:number,key:string,open:boolean){
+    choose(id);
+    expanded[key]=!open;
+  }
   export function reset(file:string){
     // Reload can change descriptions without changing the directory signature.
-    descriptions=[];
     descriptionRevision++;
     delete recent[file];
-    for(const key in expanded)if(key===file || key.startsWith(file+"|"))delete expanded[key];
+    for(const key in expanded)if(key.startsWith(file+"|"))delete expanded[key];
   }
   type Leaf={entry:Entry; index:number; name:string};
   function group(tables:Entry[],id:number,only?:number[]){
@@ -67,7 +70,7 @@
     if (e.key === "Escape") { filter = ""; e.preventDefault(); }
     if(e.key!=="Enter" && e.key!=="ArrowDown")return;
     const first=branches.querySelector<HTMLButtonElement>(".entry:enabled");
-    if(e.key==="Enter")first?.click();
+    if(e.key==="Enter" && first)show(docs[Number(first.dataset.rom)],Number(first.dataset.index));
     if(e.key==="ArrowDown"){e.preventDefault();first?.focus();}
   }
   function navigate(e:KeyboardEvent){
@@ -110,15 +113,16 @@
       {@const tables=doc.tables}
       {@const id=doc.id}
       {@const file=fileKey(doc)}
+      {@const root=file+"|"+scope}
       {@const only=scope==="Modified"?doc.dirty_tables:scope==="Recent"?recent[file]??[]:undefined}
       {@const sections=group(tables,id,only)}
-      {@const open=!!filter || (expanded[file] ?? true)}
+      {@const open=!!filter || (expanded[root] ?? true)}
       {@const failed=doc.regions.some(r=>r.status==="mismatch")}
       {#if !filter && scope==="All" || sections.size}
         <div class="rom">
           <div class="root">
             <button class="toggle" aria-expanded={open} disabled={!!filter} aria-label={(open?"Collapse ":"Expand ")+doc.name}
-              onclick={()=>expanded[file]=!open}></button>
+              onclick={()=>expanded[root]=!open}></button>
             <button data-testid={"rom-"+doc.id} aria-pressed={selected === doc.id} {disabled} data-depth="0" onkeydown={navigate}
               title={file} onclick={() => choose(doc.id)} class:warning={failed}>
               <i style:--icon={failed?"url('/icons/warning.svg')":"url('/icons/rom.svg')"}></i><span>{doc.name}</span>
@@ -128,11 +132,11 @@
           </div>
           {#if open}
           {#each sections as [section,categories] (section)}
-            {@const branch=file+"|"+section}
+            {@const branch=root+"|"+section}
             {@const unfolded=!section || !!filter || (expanded[branch]??true)}
             {#if section}
-              <button class="category" aria-expanded={unfolded} disabled={!!filter} title={section}
-                data-depth="1" onkeydown={navigate} onclick={()=>expanded[branch]=!unfolded}>
+              <button class="category" aria-expanded={unfolded} disabled={disabled || !!filter} title={section}
+                data-depth="1" onkeydown={navigate} onclick={()=>toggleGroup(id,branch,unfolded)}>
                 <span>{section}</span>
               </button>
             {/if}
@@ -140,20 +144,23 @@
             <div class:nested={!!section}>
             {#each categories as [category,items] (category)}
             {@const key=branch+"|"+category}
-            {@const visible=scope!=="All" || !!filter || (expanded[key] ?? !doc.external)}
-            <button class="category" aria-expanded={visible} disabled={!!filter} title={category}
+            {@const visible=!!filter || (expanded[key] ?? (scope!=="All" || !doc.external))}
+            <button class="category" aria-expanded={visible} disabled={disabled || !!filter} title={category}
               data-depth={section?2:1} onkeydown={navigate}
-              onclick={()=>expanded[key]=!visible}>
+              onclick={()=>toggleGroup(id,key,visible)}>
               <span>{category}</span>
             </button>
             {#if visible}
             {#each items as {entry,index,name} (index)}
               {@const code=parameterKey(entry)}
+              {@const description=descriptions[id]?.[index]?.trim()}
               <div class="leaf">
               <button id={"entry-"+doc.id+"-"+index} data-testid={"table-"+doc.id+"-"+index}
                 aria-current={shown === doc.id && doc.active === index ? "true" : undefined}
                 data-depth={section?3:2} onkeydown={navigate}
-                {disabled} onclick={() => show(doc,index)} title={entry.name} class="entry">
+                data-rom={id} data-index={index}
+                {disabled} onclick={() => show(doc,index,"toggle")} class="entry"
+                title={description && description!==entry.name ? entry.name+"\n"+description : entry.name}>
                 <i style:--icon={"url('/icons/"+icons[entry.kind]+".svg')"}></i>
                 {#if entry.locked}<i aria-label="Locked" style:--icon="url('/icons/lock.svg')"></i>{/if}
                 <span>{name}</span>

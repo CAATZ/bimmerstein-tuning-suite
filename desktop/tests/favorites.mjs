@@ -33,6 +33,28 @@ await runPilot(async page=>{
   assert.equal(await tree.locator(".entry").count(),1);
   await target.click();
   await page.getByTestId("cell-0-0").filter({hasText:"-1.629"}).waitFor();
+  const category=tree.locator(".rom").filter({has:page.getByTestId("rom-2")}).locator(".category");
+  for(const group of ["Favorites","Modified","Recent"]){
+    await scope.selectOption(group);
+    assert.equal(await category.getAttribute("aria-expanded"),"true",group);
+    await category.press("ArrowLeft");
+    assert.equal(await category.getAttribute("aria-expanded"),"false",group);
+    assert.ok(await target.isHidden());
+    await scope.selectOption("All");
+    assert.ok(await target.isVisible());
+    await scope.selectOption(group);
+    assert.ok(await target.isHidden());
+    await filter.fill("Correction");
+    await target.waitFor();
+    await filter.clear();
+    assert.ok(await target.isHidden());
+  }
+  for(const group of ["Recent","Favorites","Modified"]){
+    await scope.selectOption(group);
+    await category.click();
+    await target.waitFor();
+  }
+  await page.getByTestId("cell-0-0").focus();
   await page.keyboard.press("Control+z");
   await page.getByTestId("cell-0-0").filter({hasText:"-1.734"}).waitFor();
   await scope.selectOption("Recent");

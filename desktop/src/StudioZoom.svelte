@@ -1,5 +1,5 @@
 <script lang="ts">
-  import {fitZoom} from "./analysis";
+  import {fitZoom,sizeTables} from "./analysis";
   // Each layer keeps its manual zoom. Fit measures both panes from the same base font.
   let {viewport,reference,layer,font,content,fitLimit=100}:{
     viewport?:HTMLElement;reference?:HTMLElement;layer:string;font:number;content:unknown;fitLimit?:number;
@@ -15,12 +15,15 @@
   $effect(()=>{
     if(!viewport)return;
     const panes=reference?[viewport,reference]:[viewport];
+    const tables=panes.map(p=>p.querySelector("table")!);
     const base=font, manual=choice, floor=minimum, ceiling=fitLimit;
     // Data changes can alter text widths without resizing the containers.
     void content;
     const active=viewport, peer=reference;
     const split=peer?active.closest<HTMLElement>(".panes"):null;
     function measure(){
+      // Trial sizes can clamp the active scroll position before the final layout.
+      const left=active.scrollLeft, top=active.scrollTop;
       // Compare both arrangements with the actual rendered labels. Observe the
       // common container so measuring the children cannot trigger another pass.
       if(split){
@@ -33,11 +36,16 @@
       if(manual){
         // The zoom is fixed, but a resized split can still switch orientation.
         zoom=Math.max(floor,manual);
-        for(const pane of panes)pane.querySelector("table")!.style.fontSize=base*zoom/100+"px";
+        sizeTables(tables,base*zoom/100);
         limited=false;
       }else{
         zoom=fitZoom(active,base,floor,peer,ceiling);
         limited=panes.some(p=>p.scrollWidth>p.clientWidth || p.scrollHeight>p.clientHeight);
+      }
+      if(peer){
+        active.scrollTo(left,top);
+        // A newly mounted reference needs the final offset even if no scroll fired.
+        peer.scrollTo(active.scrollLeft,active.scrollTop);
       }
     }
     const observer=new ResizeObserver(measure);
@@ -47,6 +55,10 @@
     return ()=>{
       observer.disconnect();
       document.fonts.removeEventListener("loadingdone",measure);
+      if(split){
+        split.style.flexDirection="";
+        for(const table of tables)for(const cell of table.rows[0]?.cells??[])cell.style.minWidth="";
+      }
     };
   });
 </script>

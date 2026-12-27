@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { results, runPilot, scale } from './pilot.mjs';
+import { results, runPilot, scale, showTable } from './pilot.mjs';
 
 async function exercise(page, dir) {
   page.setDefaultTimeout(8000);
@@ -121,15 +121,15 @@ async function exercise(page, dir) {
   await page.keyboard.type('6.75');
   await page.keyboard.press('Enter');
   await cell.filter({ hasText: '6.75' }).waitFor();
-  await tables.nth(0).click();
+  await showTable(page, 0, 0);
   await cell.filter({ hasText: '6.00' }).waitFor();
-  await tables.nth(1).click();
+  await showTable(page, 1, 0);
   await cell.filter({ hasText: '6.75' }).waitFor();
   await page.keyboard.press('Control+s');
   await page.getByRole('status').filter({ hasText: /Saved.*cal1b.bin/ }).waitFor();
   b[0x142] = 41;
   await checkFiles();
-  await tables.nth(0).click();
+  await showTable(page, 0, 0);
   await cell.filter({ hasText: '6.00' }).waitFor();
   console.log('Passed pending Save, paste, Undo, reopen, ROM targeting, RPM correction and Save As collision.');
 

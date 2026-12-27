@@ -201,7 +201,7 @@
       <Guide/>
     {:else if panel==="About"}
       <h3>BimmerStein Tuning Suite</h3>
-      <p>0.2.0 Beta 3 · Rust Preview</p>
+      <p>0.2.0 Beta 4 · Rust Preview</p>
       <p>© 2026 CAATZ and contributors · GPL-3.0-or-later</p>
       <p>Calibration file editing, read-only logging and analysis. Hardware timing and adapter compatibility are unverified.</p>
       <p>Keep a backup of each original ROM and verify saved files independently.</p>

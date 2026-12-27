@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { runPilot, results, scale } from "./pilot.mjs";
+import { runPilot, results, scale, showTable } from "./pilot.mjs";
 import { checkWindows } from "./windows.mjs";
 import { checkAnalysis } from "./analysis.mjs";
 
@@ -209,7 +209,7 @@ await runPilot(async (page, dir) => {
   const after=await last.innerText();
   await page.getByTestId("table-2-1").click();
   await cell(0,255).filter({hasText:after}).waitFor();
-  await page.getByTestId("table-2-0").click();
+  await showTable(page,2,0);
   await last.waitFor();
   await key("Control+z");
   await last.filter({hasText:initial}).waitFor();

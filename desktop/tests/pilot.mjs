@@ -13,6 +13,14 @@ const desktop = resolve(import.meta.dirname, '..');
 export const results = resolve(desktop, '../.local/results');
 export const scale = Number(process.env.PILOT_SCALE || 1);
 
+// Tree entries toggle. Use the tab when a workflow needs an existing table.
+export async function showTable(page, rom, index) {
+  const frame = page.getByTestId(`window-${rom}-${index}`);
+  if (!await frame.count()) return page.getByTestId(`table-${rom}-${index}`).click();
+  const name = await frame.getAttribute("aria-label");
+  await page.locator(".tabs").getByRole("button", { name, exact: true }).click();
+}
+
 // The editor's --demo grid and the Logger's simulated data are independent.
 export async function selectDemo(app) {
   const button=name=>app.getByRole("button",{name,exact:true});

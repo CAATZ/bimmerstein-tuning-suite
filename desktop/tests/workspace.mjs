@@ -2,7 +2,7 @@ import { checkSurface } from './surface.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { results, runPilot, scale, workingSet } from './pilot.mjs';
+import { results, runPilot, scale, showTable, workingSet } from './pilot.mjs';
 
 await runPilot(async (page, dir, pid) => {
   page.setDefaultTimeout(5000);
@@ -14,7 +14,7 @@ await runPilot(async (page, dir, pid) => {
   const id = name => page.getByTestId(name);
   const key = command => page.keyboard.press(command);
   const open = async (doc, index, name) => {
-    await id(`table-${doc}-${index}`).click();
+    await showTable(page, doc, index);
     await page.locator('.frame.active[aria-label*="'+name+'"]').waitFor();
   };
   const edit = async (where, val, save = false) => {

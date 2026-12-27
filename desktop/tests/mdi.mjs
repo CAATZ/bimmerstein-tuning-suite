@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { runPilot, results, scale } from "./pilot.mjs";
+import { runPilot, results, scale, showTable } from "./pilot.mjs";
 
 await runPilot(async page => {
   page.setDefaultTimeout(4500);
@@ -177,7 +177,7 @@ await runPilot(async page => {
   await capture("wide");
   const scroll=await id("window-2-0").locator(".scroll").evaluate(el=>[el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]);
   assert.deepEqual(scroll,[0,0],"The 16 × 16 table fits at its natural size on a wide desktop");
-  await id("table-2-0").click();
+  await showTable(page,2,0);
   await afterLayout();
   const tools=id("window-2-0").locator(".verbs");
   assert.ok(await tools.getByRole("button",{name:"Table · Copy Table"}).isVisible());
@@ -190,7 +190,7 @@ await runPilot(async page => {
   const review=page.getByRole("dialog",{name:"Map Studio"});
   await review.getByRole("button",{name:"MAF scaling",pressed:true,exact:true}).waitFor();
   await review.getByRole("button",{name:"Cancel",exact:true}).click();
-  await id("table-2-2").click();
+  await showTable(page,2,2);
   await afterLayout();
   // Closing a different ROM must leave the active editor and its selection intact.
   await id("rom-0").click();
@@ -204,7 +204,7 @@ await runPilot(async page => {
   assert.ok((await box(id("window-1-2"))).width<600);
 
   // After the ROM IDs shift, one edit must reach both views in the same render.
-  await id("table-1-0").click();
+  await showTable(page,1,0);
   const folded=id("cell-2-4");
   const curve=id("window-1-1").getByRole("gridcell").nth(36);
   const original=await curve.innerText();

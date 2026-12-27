@@ -224,7 +224,9 @@ export function fitGrid(size:ReturnType<typeof measure>,width:number,height:numb
   const available=limited?(clientWidth||width)-1:room;
   const fitted=fitColumns(columns,size.side,size.floor,available);
   const characters=fitted.map(w=>Math.max(1,Math.floor((w-inset(zoom))*100/(size.advance*zoom))));
-  return {zoom,minimum,limited,padding:padding(zoom),font:font*zoom/100,row,columns:fitted,characters};
+  const edges=[0];
+  for(const w of fitted)edges.push(edges[edges.length-1]+w);
+  return {zoom,minimum,limited,padding:padding(zoom),font:font*zoom/100,side:size.side,row,columns:fitted,characters,edges};
 }
 
 // Shrink padding before allowing horizontal scrolling. Never stretch short rows across a window.

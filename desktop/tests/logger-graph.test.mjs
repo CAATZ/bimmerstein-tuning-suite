@@ -59,6 +59,22 @@ test("a comparison shares one honest clock including missing primary samples and
   assert.equal(saved[0].transform,"derivative","keep the original option for timed recordings");
 });
 
+test("visible time includes in-range readings from both matching CSV traces",()=>{
+  const recording=start=>[0,start,start+1,12].map((t,i)=>({
+    timestamp_ms:t*1000,values:{RPM:[0,1500,1800,3000][i]},
+  }));
+  const samples=recording(2);
+  const row=series({...rows[0],units:"rpm"},0,{samples},"graph",false);
+  const ranges={values:{0:{low:1000,high:2000}}};
+  const options={0:{x:{visible:true},y:{}}};
+  const fit=unit=>graphModel([row],samples,false,0,600,240,ranges,options,"Compare",{
+    origin:0,units:[["RPM",unit]],samples:recording(8),
+  }).time;
+  const {low,high}=fit("rpm");
+  assert.ok(low>0 && low<=2 && high>=9 && high<12,`Expected both 2–3 s and 8–9 s in ${low}–${high} s`);
+  assert.ok(fit("Hz").high<4,"A mismatched reference must not extend the time axis");
+});
+
 test("opposite time directions reserve per-band scales and still point to the same readings",()=>{
   const samples=[0,1].map(i=>({timestamp_ms:i*1000,values:{RPM:900+i,ECT:15+i}}));
   const lines=rows.map((row,i)=>series(row,i,{samples},"graph",false));

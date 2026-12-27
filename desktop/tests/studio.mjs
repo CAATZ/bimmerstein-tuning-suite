@@ -25,9 +25,9 @@ await runPilot(async page=>{
   const key=name=>page.keyboard.press(name);
   const cell=i=>dialog.getByTestId("analysis-"+i);
   const values=()=>dialog.getByRole("gridcell").allInnerTexts();
+  await page.getByRole("searchbox").fill("Padded curve");
+  await page.getByTestId("table-0-0").click();
   const open=async()=>{
-    await page.getByRole("searchbox").fill("Padded curve");
-    await page.getByTestId("table-0-0").click();
     await page.getByTestId("cell-0-0").click();
     await key("Control+Shift+m");
     await dialog.getByRole("button",{name:"Resample axes",exact:true}).click();

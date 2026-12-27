@@ -1,12 +1,12 @@
 # BimmerStein Tuning Suite
 
-**[Download Rust Preview 0.2.0 Beta 3 for Windows](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.3)** · [Rust user guide](docs/USER_GUIDE.md) · [Report an issue](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
+**[Download Rust Preview 0.2.0 Beta 4 for Windows](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4)** · [Rust user guide](docs/USER_GUIDE.md) · [Report an issue](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
 
 All new development is in Rust. The [Python edition](https://github.com/CAATZ/bimmerstein-tuning-suite/tree/main) is deprecated. You can keep both editions installed in separate folders. Rust keeps its own settings and does not require Python.
 
 The redesigned workspace brings tables, curves and 3D surfaces together in layouts you can save and reuse. Edit calibration files with XML or XDF definitions, compare ROMs, preview changes in Map Studio and analyze recorded logs.
 
-In Beta 3, switch between absolute and percentage differences, inspect your local edits and return to the paired BIN with the same comparison settings. [See what changed in Beta 3](RELEASE_NOTES.md).
+Beta 4 keeps matching maps aligned side by side. Use **Shared scale** to fit both grids together, or zoom in on one map and keep **Link selection** on to follow the same cell in both. [See what changed in Map Studio and Logger](RELEASE_NOTES.md).
 
 ## Choose a Windows download
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {mkdtempDisposable,writeFile,readFile} from "node:fs/promises";
 import {join} from "node:path";
-import {runPilot,results,scale} from "./pilot.mjs";
+import {runPilot,results,scale,showTable} from "./pilot.mjs";
 
 async function toggleNarrowPanel(page,name){
   const button=page.getByRole("button",{name,exact:true});
@@ -181,13 +181,11 @@ await runPilot(async page=>{
   await cell.filter({hasText:"50.25"}).click();
   await key("PageUp");
   await cell.filter({hasText:"51.00"}).waitFor();
-  await toggleNarrowPanel(page,"ROMs");
-  await page.getByTestId("table-0-0").click();
+  await showTable(page,0,0);
   await delta("-60");
   await compare("Clear overlay");
   assert.equal(await cell.getAttribute("title"),"-9 deg · raw 20");
-  await toggleNarrowPanel(page,"ROMs");
-  await page.getByTestId("table-1-0").click();
+  await showTable(page,1,0);
   await cell.filter({hasText:"51.00"}).waitFor();
   await key("Control+z");
   await cell.filter({hasText:"50.25"}).waitFor();

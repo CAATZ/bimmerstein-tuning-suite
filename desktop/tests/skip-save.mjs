@@ -1,7 +1,7 @@
 import {mkdir,mkdtempDisposable,readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import assert from "node:assert/strict";
-import {runPilot,results} from "./pilot.mjs";
+import {runPilot,results,showTable} from "./pilot.mjs";
 
 await using dir=await mkdtempDisposable(join(results,"Skip save "));
 const paths=["east","west"].map(p=>join(dir.path,p,"tune.bin"));
@@ -26,6 +26,25 @@ await runPilot(async page=>{
   await id("table-1-0").click();
   await id("cell-0-0").press("PageUp");
   await id("cell-0-0").filter({hasText:"50"}).waitFor();
+  // Both ROMs are dirty. Selecting a category targets its file without raising the grid.
+  const filter=tree.getByRole("searchbox");
+  await filter.clear();
+  const trims=tree.locator(".rom").filter({has:id("rom-0")}).getByRole("button",{name:"Trims"});
+  await trims.click();
+  assert.equal(await id("rom-0").getAttribute("aria-pressed"),"true");
+  assert.ok(await id("window-1-0").getByTestId("cell-0-0").isVisible());
+  await page.keyboard.press("Control+s");
+  await page.getByRole("status").filter({hasText:/Saved/}).waitFor();
+  assert.equal(await readFile(paths[0],"utf8"),"OK112345");
+  assert.equal(await readFile(paths[1],"utf8"),"OK112345");
+  await id("table-0-0").hover();
+  assert.match(await id("table-0-0").getAttribute("title"),/Mixture adjust/);
+  await showTable(page,0,0);
+  await id("cell-0-0").filter({hasText:"49"}).waitFor();
+  await id("cell-0-0").press("PageUp");
+  await id("cell-0-0").filter({hasText:"50"}).waitFor();
+  await showTable(page,1,0);
+  await filter.fill("Mixture adjust");
   await writeFile(paths[0],"OK912345");
   await menu("Save All");
   await button("Skip and continue").click();
@@ -34,13 +53,14 @@ await runPilot(async page=>{
   assert.equal(await readFile(paths[1],"utf8"),"OK212345");
   // A description-only XML change keeps the same path, table count and definition ID.
   await writeFile(def,(await readFile(def,"utf8")).replace("Mixture adjust","Engine trim"));
-  await id("table-1-0").click();
+  await id("rom-1").click();
   await page.keyboard.press("F5");
   await page.getByRole("status").filter({hasText:/Reopened/}).waitFor();
   await id("table-1-0").waitFor({state:"detached"});
   await id("table-0-0").waitFor();
   await tree.getByRole("searchbox").fill("Engine trim");
   await id("table-1-0").waitFor();
+  assert.match(await id("table-1-0").getAttribute("title"),/Engine trim/);
   assert.equal(await id("table-0-0").count(),0);
   await page.keyboard.press("Control+q");
   const prompt=page.getByRole("dialog",{name:"Unsaved changes"});

@@ -30,6 +30,24 @@ export async function revisePreview({id,revision,table}:View, review:Review, act
   return {token,can_undo,can_redo,preview:{...review.preview,values,changed,limited,changed_cells}};
 }
 
+// Read both tables at their intrinsic widths before stretching either one.
+// The first row includes the frozen column, whose width is set by the row labels.
+export function sizeTables(tables:HTMLTableElement[],pixels:number){
+  for(const table of tables)table.style.fontSize=pixels+"px";
+  if(tables.length!==2)return;
+  const headers=tables.map(table=>table.rows[0].cells);
+  for(const table of tables){
+    table.style.width="min-content";
+    for(const cell of table.rows[0].cells)cell.style.minWidth="";
+  }
+  const widths=Array.from(headers[0],(cell,i)=>Math.max(
+    cell.getBoundingClientRect().width,headers[1][i].getBoundingClientRect().width));
+  for(const table of tables){
+    table.style.width="";
+    widths.forEach((w,i)=>table.rows[0].cells[i].style.minWidth=w+"px");
+  }
+}
+
 // Measure populated grids without old scrollbars. Import and transfer previews
 // keep the preferred size as their upper bound.
 export function fitZoom(viewport:HTMLElement,font:number,minimum=20,reference?:HTMLElement,maximum=100){
@@ -37,7 +55,7 @@ export function fitZoom(viewport:HTMLElement,font:number,minimum=20,reference?:H
   const tables=panes.map(p=>p.querySelector("table")!);
   const overflow=panes.map(p=>p.style.overflow);
   const fits=(value:number)=>{
-    for(const table of tables)table.style.fontSize=font*value/100+"px";
+    sizeTables(tables,font*value/100);
     return panes.every((pane,i)=>{
       const box=tables[i].getBoundingClientRect();
       return box.width<=pane.clientWidth && box.height<=pane.clientHeight;

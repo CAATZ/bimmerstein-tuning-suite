@@ -89,6 +89,13 @@ await runPilot(async page=>{
   await button("Find anomalies").click();
   await studio.getByRole("status").filter({hasText:"suspicious"}).waitFor();
   assert.deepEqual((await selected.allInnerTexts()).map(Number),[80]);
+  await studio.getByText("1 suspect (20%)").waitFor();
+  assert.match(await selected.getAttribute("title"),/Suspected anomaly/);
+  const diamond=await selected.evaluate(el=>{
+    const marker=getComputedStyle(el,"::after");
+    return marker.content!=="none" && marker.clipPath.startsWith("polygon") && marker.borderRadius==="0px";
+  });
+  assert.ok(diamond,"An anomaly must have a visible diamond instead of the round extrapolation mark");
   await button("Smooth curve").click();
   await button("Cancel",confirm).click();
   for(const choice of ["Cancel","Update Source"]){
@@ -133,6 +140,8 @@ await runPilot(async page=>{
   assert.deepEqual(await values(),[10,20,30,30,30]);
   assert.deepEqual(await readFile(bin),bytes);
   await button("Reload Source").click();
+  // Invalidating the preview leaves its expanded breakpoints as a local draft.
+  await button("Discard local work",dialog("Discard local Map Studio work?")).click();
   await button("Expand to Full Grid").click();
   await studio.getByRole("grid",{name:"Result"}).waitFor();
   await edit(2,"80");
@@ -145,6 +154,8 @@ await runPilot(async page=>{
   assert.deepEqual((await selected.allInnerTexts()).map(Number),[15,80,25]);
   await button("Next marked point").click();
   await center.and(page.locator(":focus")).waitFor();
+  await studio.locator(".readout").getByText("Suspected anomaly").waitFor();
+  assert.equal(await center.evaluate(el=>document.getElementById(el.getAttribute("aria-describedby"))?.textContent),"Suspected anomaly");
   assert.equal(await selected.count(),3,"Navigation preserves the complete repair selection");
   assert.deepEqual(await values(),edited);
   async function review(kind,proposed,difference){

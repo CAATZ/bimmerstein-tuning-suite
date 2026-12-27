@@ -1,6 +1,6 @@
 # BimmerStein Tuning Suite · Rust Preview
 
-This guide covers Rust Preview 0.2.0 Beta 3 for Windows. All new development is in Rust. The Python edition is deprecated.
+This guide covers Rust Preview 0.2.0 Beta 4 for Windows. All new development is in Rust. The Python edition is deprecated.
 
 **Moving from Python?** Install Rust in a separate folder. You can keep both editions installed. Rust uses its own settings, does not import Python settings automatically and cannot load Python plugins. Add your XML or XDF files in **Definition Manager** before opening a ROM.
 
@@ -31,7 +31,9 @@ You can also drop images onto the editor, choose a recent file from the welcome 
 
 The ROM tree groups parameters by section and category. When Partial BIN and Full BIN contain the same bytes, the parameter appears under the preferred section. Identically named tables at different addresses remain separate. Search by name, category, description or address. The tree starts with literal text, including parentheses. Turn on **Regular expression** for a pattern. If a search returns nothing, check the search scope, active filters and user level. Open **View → Go to Table…** with **Ctrl+K** to search across ROMs. Use the arrows and **Enter** to open a result. Click the close button or press **Esc** to leave the search. Check **View → User Level** if something is missing.
 
-Star parameters in the tree to build **Favorites**. **Recent** helps you revisit a parameter. **Modified** shows tables whose bytes differ from disk, including changes through shared addresses. Star related scalars and choose **Pinned scalars** to edit them together for the selected ROM. Each retains its own Undo history. Press **Enter** to apply a pinned value or **Esc** to cancel its draft before switching tables.
+Hover over a parameter to see its full name and any description from the definition. Star parameters to build **Favorites**. **Recent** helps you revisit a parameter. **Modified** shows tables whose bytes differ from disk, including changes through shared addresses. Each group remembers which branches you collapsed. Searching temporarily expands matches.
+
+Star related scalars and choose **Pinned scalars** to edit them together for the selected ROM. Each retains its own Undo history. Press **Enter** to apply a pinned value or **Esc** to cancel its draft before switching tables.
 
 ## Arrange the workspace
 
@@ -55,7 +57,9 @@ Numeric tables open with **Fit** active. It adjusts to the pane as you resize it
 
 ## Edit and verify
 
-Choose a parameter to open it. Click a cell or Tab into the grid from the description. Follow the highlighted row and column to the active breakpoints. The outlined cell drives the inspector. Clicking a ROM name alone changes the **Save target** even if the visible table belongs to another ROM. Check the R number and filename in the toolbar before saving.
+Click a parameter in the ROM tree or press **Enter** on it to open its table. Repeat to close that table, even if it’s minimized or behind another window. Applied edits stay in the ROM and a separate graph stays open. To bring an open table forward, use its tab or **Ctrl+K**.
+
+Click a cell or Tab into the grid from the description. Follow the highlighted row and column to the active breakpoints. The outlined cell drives the inspector. Clicking a ROM name, section or category selects that ROM for **Save**, **Reload** and **Close file**, even if the visible table belongs to another ROM. Finish any cell edit first. Check the R number and filename in the toolbar before saving.
 
 | Task | Controls |
 | --- | --- |
@@ -119,13 +123,16 @@ With two or more ROMs open, the dialog starts with the current ROMs, including u
 
 In **Bytes**, right-click a value or press **Shift+F10** on a focused cell. **Copy cell** copies the displayed text. **Copy row** includes the file offset and both byte values. **Copy page** includes column headings and only the current page. Rows use tabs between columns.
 
-Click a matched name to open the pair. Check the destination and source before copying. Use **Reverse pair** to make the other ROM the destination, link selection and scrolling to inspect corresponding cells, or move to the next and previous differences. A common color range makes the scales comparable.
+Click a matched name to open the pair. Check the destination and source before copying. Use **Reverse pair** to make the other ROM the destination. The arrows move to the previous or next difference.
 
 Use **Compare ▾ → Show Local Changes** to check edits since the table was opened or its last revert point was set. Blue marks decreases and red marks increases. A neutral grid marked **No local changes** means the table matches its local baseline, even if another BIN differs. In paired tables, **Previous difference** and **Next difference** visit only your changed cells and breakpoints while this view is active. Toggle the command again to return to the previous pair or table overlay. **Clear overlay** removes both local and table overlays.
 
 Use **Compare To Table…** to pick another table from this BIN or any open BIN. Filter by name or section. **Show all shapes** enables mismatched sizes. The current table stays disabled. The comparison matches cells by position. Check breakpoints and units before interpreting it. When units are incompatible, inspect the source and destination separately. A striped cell can mean a missing reference or an undefined percentage. Click it to read the explanation under **Overlay** in the Inspector.
 
 For a side-by-side comparison, open corresponding tables in two ROMs. Activate the destination, choose **Compare → Pair matching tables** and verify **Active** and **Source**. Changing Source replaces the opposite table. Clicking the other table makes it the destination. Use **Review import…** to check the proposed values before copying.
+
+- **Shared scale** gives matching numeric grids a common zoom, column widths and color range. Choose **Fit** in either window to fit both grids together. Turn off **Shared scale** to zoom each map separately.
+- **Link selection** highlights the corresponding row and column in both maps. Scroll either map to follow the same area in the other, even at different zoom levels. Turn off **Link selection** to scroll independently.
 
 Choose **Values**, **Absolute** or **Percent** in either Compare menu or the paired **Show** selector. Each cell keeps one line and the grid stays the same size. **Values** shows the active table with direction markers. **Absolute** shows current minus reference. **Percent** divides that difference by the magnitude of the reference and multiplies by 100. For 30 compared with 20, the three views show **30**, **+10** and **+50%**. In a pair, **Show → Source** displays the other BIN’s values. Editing and copying still use the active table.
 
@@ -163,7 +170,7 @@ Maximize Studio or hide the tools for more room. Each layer starts in **Fit**, w
 
 In Map Studio and MAF scaling, use the **Plot** selector for **Surface**, **Row** and **Column**. Return to **Surface** after inspecting a slice to keep your camera angle.
 
-**Split view** compares Source and Result on one color scale. Studio stacks the grids when that makes the labels larger. **Difference** centers its scale on zero. Use **Link selection** to follow the same cells between layers.
+**Split view** compares Source and Result on one color scale. Studio uses the wider label or value in each column to align both grids. It stacks the grids when that makes the labels larger. Scroll either grid to follow the same cells in both. **Link selection** stays on in Split view. In a single grid, you can turn it off to keep separate selections for each layer. **Difference** centers its scale on zero.
 
 Select cells with Shift or Ctrl, then type a value, press **F2** or paste a block into **Source**. For a whole table with breakpoints, include the header and check the shape. Correct an invalid draft in place or press **Esc**. **Reload Source** returns to the current main table.
 
@@ -177,7 +184,9 @@ Use **Set value…** for a fixed value or **Adjust** for arithmetic, percentages
 
 For **Adjust → Interpolate Selection**, select a continuous row, column or rectangle. Studio uses the active layer’s breakpoint spacing between the endpoints or four corners.
 
-On **Source** or **Result**, choose **Find anomalies** to highlight suspicious values. Step between them and inspect each in context. **Repair selection** works on the highlighted cells. **Smooth table** or **Smooth curve** offers a strength control and a whole-grid preview.
+A dot in the upper-left corner marks a point outside the source range after resampling. In MAF scaling, a dot marks negative flow set to zero. Hover over a marked cell or move to it with the arrow keys to see the reason. A solid warning outline indicates that a value was limited.
+
+On **Source** or **Result**, choose **Find anomalies** to mark suspicious values with diamonds. Step between them and inspect each in context. **Repair selection** works on the highlighted cells. **Smooth table** or **Smooth curve** offers a strength control and a whole-grid preview.
 
 In the review window, **Proposed** shows the new values and **Difference** compares them with the active grid. **Cancel** keeps your values, selection and any existing Result. **Update Source** or **Update Result** updates only that layer in one local Undo step if values changed. A new Source proposal may clear Result. Choose **Preview** to regenerate it.
 
@@ -268,6 +277,7 @@ Right-click a heading and choose **Plot options…** to change that plot. The pl
 - Hold **Shift** and drag on the plot or use **A / B** and the two sliders. **Zoom interval** frames the selection. **Statistics** summarizes the underlying interval and shows the change between endpoints. With one cursor, analysis uses the loaded range.
 - Drag to pan. Wheel or right-drag to zoom. Work over one axis to change only that direction. With the plot focused, arrows pan, + and − zoom, and **Home** restores automatic ranges. Right-click for **View All** and additional copy commands.
 - **Plot options…** controls ranges, linked value scales, axis direction, points, grid lines, rectangle zoom, transforms and downsampling. Each representation remembers its options while you switch modes.
+- To compare when two recordings reached the same range, open **Plot options…** in **Comparison overlay**. Turn off **Auto** on the Y axis and enter a minimum and maximum. On the X axis, enable **Auto** and **Visible data only**. Logger fits the time axis to readings in that range from both matching traces.
 - **Export** lets you copy the graph as SVG or save it as SVG or PNG. **Save CSV** exports all loaded rows with original values and source timestamps in seconds, including the underlying rows for a file overview. To export a shorter recording, load that row range first. Cursor readings use original values. **File time** shows the cursor’s original timestamp in milliseconds. The elapsed axis counts seconds from the recording origin.
 
 ### Capture a Dyno or elapsed-time run

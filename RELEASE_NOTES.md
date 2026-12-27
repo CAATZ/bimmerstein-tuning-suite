@@ -1,18 +1,17 @@
-# BimmerStein Tuning Suite 0.2.0 Beta 3 · Rust Preview
+# BimmerStein Tuning Suite 0.2.0 Beta 4 · Rust Preview
 
-Beta 3 makes it easier to tell what you changed and what differs between two BINs. Compare matching tables side by side, switch to your local edits, then return to the same comparison without losing your place.
+Beta 4 makes it easier to follow the same cell across two BINs, check a resampled map against its source and compare the timing of two recorded runs.
 
 ## What’s new
 
-- **Compare** switches between current values, absolute differences and percentages without resizing the grid. Hover or select a cell to see both values and the change. The arrows follow the active comparison, including changed breakpoints.
-- **Table editing** keeps direct entry on the highlighted cells after you Ctrl-click to exclude one. Reloading a ROM with **F5** also refreshes search results when a table description changes.
-- **File protection** prevents any open ROM from overwriting a full BIN attached as a checksum reference.
-- **Map Studio** asks before discarding custom breakpoints after a preview becomes outdated. Airflow scaling checks the operating mode in combined definitions and rejects negative flow multipliers.
-- **Logger** resets the row count and timer when you arm a new recording. Clearing a trigger threshold no longer interferes with recording once Trigger is off. Fixed CSV selections remain available for analysis after **Stop replay**.
+- **Paired maps** use one zoom level with **Shared scale** enabled. Choose **Fit** in either window to line up the rows and columns, even when one map has longer labels or values.
+- **Link selection** highlights the active row and column in both maps as soon as you pair them. Turn off **Shared scale** to zoom independently. Scrolling either map still follows the corresponding cells in the other.
+- **Map Studio** keeps Source and Result aligned when you open **Split view** or switch layers after scrolling. A longer value or breakpoint on one side now gets enough room on both sides.
+- **Logger** includes both recordings when fitting the time axis in **Compare CSV…**. With a manual Y range and **Visible data only** on the X axis, you can see when each recording reached that range.
 
 ## Getting started
 
-**Upgrading from Beta 2?** Choose **Help → Software updates…** or download the matching package. Beta 1 users can upgrade directly to Beta 3 with a manual download. Back up your files and settings, then close the editor and Logger before running Setup manually.
+**Upgrading from Beta 2 or Beta 3?** Choose **Help → Software updates…** or download the matching package. Beta 1 users can upgrade directly to Beta 4 with a manual download. Back up your files and settings, then close the editor and Logger before running Setup manually.
 
 - **Windows 10 or 11, 64-bit** — Run the `windows-x64` installer or extract the entire x64 portable ZIP into a fresh folder and run `BimmerStein-Tuning-Suite.exe`.
 - **Windows 10, 32-bit** — Run the `windows-x86` installer.

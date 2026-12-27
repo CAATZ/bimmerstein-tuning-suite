@@ -335,7 +335,7 @@ export function graphModel(rows: Series[], samples: Sample[], combined: boolean,
   if (!ranges.time) groups.forEach((group,i)=>{
     const range=ranges.values?.[i];
     if (!options[i]?.x.visible || !range) return;
-    for (const line of group) line.values.forEach((v,j)=>{
+    for (const main of group) for(const line of main.reference?[main,main.reference]:[main])line.values.forEach((v,j)=>{
       if (v===undefined || v<range.low || v>range.high) return;
       start=Math.min(start,line.times[j]);
       end=Math.max(end,line.times[j]);

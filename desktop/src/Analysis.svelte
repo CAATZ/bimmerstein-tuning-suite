@@ -187,6 +187,14 @@
   const marks=$derived(new Set(selected));
   const locations=$derived(issues.length?issues:layer!=="Source"?p?.marked??[]:[]);
   const flagged=$derived(new Set(locations));
+  const flagLabel=$derived(issues.length?"Suspected anomaly":maf?"Negative flow set to zero":"Extrapolated");
+  const flagReason=$derived(!issues.length && !maf?"Extrapolated · outside the source range":flagLabel);
+  function flagSummary(count:number,total:number,label:string){
+    if(!count)return "0 "+label;
+    const percent=100*count/total;
+    const share=percent<1?"<1":percent>99 && count<total?">99":Math.round(percent);
+    return count+" "+label+" ("+share+"%)";
+  }
   const inResult=$derived(layer==="Result");
   const editable=$derived(!overview && !maf && !locked && layer!=="Difference");
   const baseline=$derived(inResult?generated:original);
@@ -294,12 +302,8 @@
   }
   function scrollPair(source:HTMLDivElement,dest?:HTMLDivElement){
     if(!dest)return;
-    for(const dim of ["Top","Left"] as const){
-      const len=dim==="Left"?"Width":"Height";
-      const pos=source[`scroll${dim}`]/Math.max(1,source[`scroll${len}`]-source[`client${len}`]);
-      const target=pos*(dest[`scroll${len}`]-dest[`client${len}`]);
-      if(Math.abs(dest[`scroll${dim}`]-target)>1)dest[`scroll${dim}`]=target;
-    }
+    if(Math.abs(dest.scrollLeft-source.scrollLeft)>1)dest.scrollLeft=source.scrollLeft;
+    if(Math.abs(dest.scrollTop-source.scrollTop)>1)dest.scrollTop=source.scrollTop;
   }
   async function goToMark(dir:number){
     const index=locations.indexOf(cursor);
@@ -934,7 +938,7 @@
         {#if split}<strong>{layer} · Active</strong>{/if}
         <div class="scroll" class:compact class:overview bind:this={viewport} use:protectGridEdges={gridCols}
           onwheel={e=>{if(e.ctrlKey && !editing && !overview){e.preventDefault();zoomTools.change(e.deltaY<0?1:-1);}}} onscroll={e=>scrollPair(e.currentTarget,reference)}>
-          <table role="grid" aria-label={layer} aria-readonly={!editable}
+          <table role="grid" aria-label={layer} aria-readonly={!editable} class:anomalies={issues.length>0}
             onkeydown={navigate} oncopy={e=>copy(false,e)} onpaste={e=>paste(e)}>
             <thead><tr><th scope="col" title={volts?"V":axisUnits}>{volts?"V":""}</th>
               {#each gridCols as value,c}<th class:crosshair={cursor%gridWidth===c} title={String(value)}>{colNames[c]}</th>{/each}
@@ -946,10 +950,14 @@
                   {#each gridCols as _,c}
                     {@const i=r*gridWidth+c}
                     {@const changed=editable && shown[i]!==baseline[i]}
+                    {@const limit=limitMap.get(i)}
+                    {@const marked=flagged.has(i)}
+                    {@const detail=limit?"Limited · Requested "+limit.requested+" → Stored "+limit.stored+" "+displayUnit:shown[i]+" "+displayUnit}
                     <svelte:element this={"td"} role="gridcell" style={colors||overview?(layer==="Difference"?delta.style(shown[i]):heat(shown[i],low,high,paletteName)):""}
                       class:changed data-change={changed?(shown[i]>baseline[i]?"increase":"decrease"):undefined}
-                      data-testid={"analysis-"+i} class:limited-cell={limitMap.has(i)} class:flagged={flagged.has(i)} aria-selected={marks.has(i)}
-                      title={limitMap.has(i)?"Limited · Requested "+limitMap.get(i)!.requested+" → Stored "+limitMap.get(i)!.stored+" "+displayUnit:shown[i]+" "+displayUnit} tabindex={cursor===i?0:-1}
+                      data-testid={"analysis-"+i} class:limited-cell={!!limit} class:flagged={marked} aria-selected={marks.has(i)}
+                      aria-describedby={marked?"studio-flag-reason":undefined}
+                      title={marked?detail+" · "+flagReason:detail} tabindex={cursor===i?0:-1}
                       oncontextmenu={e=>context(e,i)}
                       onpointerdown={e=>{if(e.button===2 && e.target!==input)e.preventDefault();else if(!busy && !editing && e.button===0)select(i,e.shiftKey,e.ctrlKey||e.metaKey);}}
                       onpointerenter={e=>{if(!busy && !editing && e.buttons===1)select(i,true);}}
@@ -979,12 +987,14 @@
         <Curve view={graph} position={{row:0,col:plot==="Row"?cursorCol:cursorRow}}
           onselect={p=>select(plot==="Row"?cursorRow*width+(p.col??0):(p.col??0)*width+cursorCol)}/>
       {/if}
+      <span hidden id="studio-flag-reason">{flagReason}</span>
       <div class="line readout">
         <span class="point">{folded?"Point ":""}{cursor+1} / {shown.length}</span>
         {#if folded}
           <span class="sample-voltage" title={voltageLabel}>{fmt(folded[cursor])} V</span>
         {/if}
         <strong title={shown[cursor]+" "+displayUnit}>{readout(cursor)} {displayUnit}</strong>
+        {#if grid && flagged.has(cursor)}<span class="flag-label" title={flagReason}>{flagLabel}</span>{/if}
         <StudioZoom bind:this={zoomTools} viewport={overview?undefined:viewport} {reference} {layer} {font}
           fitLimit={gridFitLimit} content={[labels,gridCols,gridRows,split?alternate:null]}/>
       </div>
@@ -1156,8 +1166,8 @@
           <button bind:this={smoothButton} disabled={!editable || editing} onclick={()=>{smoothConfirm.showModal();smoothConfirm.querySelector("button")?.focus();}}>Smooth {height===1?"curve":"table"}</button>
         </div>
         {#if locations.length}
-          <div class="line">
-            <span>{locations.length} {issues.length?"suspect":"extrapolated"}</span>
+          <div class="line flags">
+            <span class="caution">{flagSummary(locations.length,shown.length,issues.length?"suspect":"extrapolated")}</span>
             <button disabled={editing} aria-label="Previous marked point" onclick={()=>goToMark(-1)}>‹</button>
             <button disabled={editing} aria-label="Next marked point" onclick={()=>goToMark(1)}>›</button>
           </div>
@@ -1186,7 +1196,7 @@
         · {p.axes_changed} {p.axes_changed===1?"breakpoint":"breakpoints"} ·
         <button class="jump" disabled={editing || !p.rounded_cells.length} title="Next cell rounded at preview" onclick={()=>visit(p!.rounded_cells,"Rounded")}>{p.rounded_cells.length} rounded at preview</button>
         {#if p.rounded>p.rounded_cells.length} · {p.rounded-p.rounded_cells.length} rounded breakpoints{/if}
-        {#if operation==="resample"} · <button class="jump" disabled={editing || !p.marked.length} title="Next extrapolated cell" onclick={()=>visit(p!.marked,"Extrapolated")}>{p.marked.length} extrapolated</button>{/if}
+        {#if operation==="resample"} · <button class="jump" class:caution={p.marked.length>0} disabled={editing || !p.marked.length} title="Next extrapolated cell" onclick={()=>visit(p!.marked,"Extrapolated")}>{flagSummary(p.marked.length,p.values.length,"extrapolated")}</button>{/if}
         {#if axesDraft}<span class="caution">Target axes changed. Replace the result or restore the reviewed axes.</span>
         {:else if layer==="Source" && !maf}<span class="caution">Editing Source clears Result. Apply uses Result.</span>
         {:else if p.blocked}<span class="caution">Preview only · {p.blocked}</span>
@@ -1332,7 +1342,7 @@
   .edit-tools button:disabled {border-color:transparent;opacity:.65}
   .panes {display:flex;gap:var(--space-2);min-width:0;min-height:0}
   .peer {flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:4px}
-  .peer>strong,.peer>button {min-height:2em;display:grid;place-items:center}
+  .peer>strong,.peer>button {flex:none;height:max(var(--control-sm),2em);padding-block:0;display:grid;place-items:center}
   .peer>strong {color:var(--focus)}
   .panes.split table :global(td),.panes.split th {height:1.32em;padding-inline:.12em;line-height:1.12}
   .reference td {cursor:crosshair}
@@ -1352,7 +1362,24 @@
   .overview thead,.overview tbody th {display:none}
   .overview table :global(td) {padding:0;min-width:0;height:auto}
   .map-value {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  table :global(td.flagged) {outline:2px dashed var(--warn);outline-offset:-2px}
+  /* Use the cell's contrast-aware ink. The right edge belongs to edit marks. */
+  table :global(tr:not([data-cropped]) td.flagged:not([data-cropped],:has(input)))::after {content:""}
+  table :global(td.flagged)::after {
+    position:absolute;pointer-events:none;
+    top:clamp(0px,25% - .4em,4px);left:clamp(0px,12% - .3em,4px);
+    width:min(4px,.3em,25%);aspect-ratio:1;max-height:30%;border-radius:50%;background:currentColor;
+  }
+  table.anomalies :global(td.flagged)::after {
+    width:min(6px,.4em,30%);border-radius:0;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);
+  }
+  .flags button {flex:none;min-width:var(--control-sm)}
+  .flags span {margin-right:auto;font-variant-numeric:tabular-nums}
+  @container studio-options (width < 16em) {
+    .options .tools {grid-template-columns:minmax(0,1fr)}
+    .line.flags {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-1)}
+    .flags span {grid-column:1/-1}
+  }
+  .flag-label {flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--warn);font-family:var(--ui)}
   table :global(td:focus-visible) {outline:2px solid white;box-shadow:inset 0 0 0 4px #17191d;outline-offset:-3px}
   .readout {font:1em var(--mono);font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
   .sample-voltage {padding-inline:var(--space-2);border-inline:1px solid var(--line);color:var(--text)}
