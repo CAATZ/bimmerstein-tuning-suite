@@ -1,10 +1,12 @@
 ; Build with tools/Build-Installer.ps1 after the portable release.
 #ifdef LegacyBuild
   #ifdef Win32Build
-    #define PreviewName "BimmerStein Tuning Suite (Win7 x86 Experimental)"
+    #define PreviewName "BimmerStein Win7 x86"
+    #define PreviousName "BimmerStein Tuning Suite (Win7 x86 Experimental)"
     #define PreviewId "E9CAF4C4-C17C-4F14-8809-51BF002E17B0"
   #else
-    #define PreviewName "BimmerStein Tuning Suite (Win7 x64 Experimental)"
+    #define PreviewName "BimmerStein Win7 x64"
+    #define PreviousName "BimmerStein Tuning Suite (Win7 x64 Experimental)"
     #define PreviewId "7C1628A4-63C1-498F-97D9-DA35E1921E94"
   #endif
 #else
@@ -31,8 +33,13 @@ DefaultGroupName={#PreviewName}
 PrivilegesRequired=lowest
 #ifdef LegacyBuild
 MinVersion=6.1sp1
+UsePreviousAppDir=yes
+DisableDirPage=auto
+AlwaysShowDirOnReadyPage=yes
+LicenseFile={#RuntimeTerms}
 #else
 MinVersion=10.0
+LicenseFile={#Payload}\LICENSE
 #endif
 #ifdef Win32Build
 ArchitecturesAllowed=x86compatible
@@ -45,7 +52,6 @@ DisableWelcomePage=no
 OutputDir=..\release
 SetupIconFile=..\desktop\src-tauri\icons\app.ico
 UninstallDisplayIcon={app}\{#Launcher}
-LicenseFile={#Payload}\LICENSE
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -56,7 +62,7 @@ SetupMutex=Local\BimmerSteinSuiteSetup-{#PreviewId}
 
 [Messages]
 #ifdef LegacyBuild
-WelcomeLabel2=This experimental preview targets Windows 7 SP1. Native Windows 7 operation has not been verified.%n%nWindows 7 requires the Universal C Runtime and Microsoft Edge WebView2 Runtime 109. Setup includes neither prerequisite. WebView2 109 no longer receives security updates.
+WelcomeLabel2=This experimental build is for Windows 7 SP1 with the Universal C Runtime.%n%nSetup includes WebView2 109 for this application only. You can install offline. WebView2 109 no longer receives security updates.
 #else
 WelcomeLabel2=This will install [name/ver] for your Windows account. The preview has its own shortcuts and settings, separate from the Python edition.%n%nThe desktop requires Microsoft Edge WebView2 Runtime. Setup does not download it.
 #endif
@@ -66,6 +72,12 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+
+#ifdef LegacyBuild
+[InstallDelete]
+Type: files; Name: "{group}\{#PreviousName}.lnk"; Check: SameInstallation
+Type: files; Name: "{autodesktop}\{#PreviousName}.lnk"; Check: SameInstallation; Tasks: desktopicon
+#endif
 
 [Icons]
 Name: "{group}\{#PreviewName}"; Filename: "{app}\{#Launcher}"; WorkingDir: "{app}"
@@ -82,6 +94,13 @@ function CreateMutexW(Attributes: Integer; InitialOwner: Boolean; Name: string):
   external 'CreateMutexW@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+
+#ifdef LegacyBuild
+function SameInstallation: Boolean;
+begin
+  Result := PathSame(ExpandConstant('{app}'), GetPreviousData('PreviewDir', ''));
+end;
+#endif
 
 // The Python edition and portable copies use the same launcher filename.
 function PrepareToInstall(var NeedsRestart: Boolean): String;

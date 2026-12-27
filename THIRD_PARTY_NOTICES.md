@@ -21,7 +21,7 @@ The December 2026 Rust edition adapts the [Python BimmerStein Tuning Suite](http
 
 The portable distribution includes Rust dependency notices in `notices/Rust/` and frontend notices in `notices/Frontend/`. The package inventory may include build dependencies. Versions are pinned in the Cargo and pnpm lockfiles.
 
-The desktop uses a WebView2 loader and Rust bindings. See the [Microsoft SDK license](docs/notices/WebView2-SDK-LICENSE.txt), [SDK notices](docs/notices/WebView2-SDK-NOTICE.txt) and [webview2-rs MIT license](docs/notices/webview2-rs-MIT.txt). The Microsoft Edge WebView2 Runtime is a separate prerequisite.
+The desktop uses a WebView2 loader and Rust bindings. See the [Microsoft SDK license](docs/notices/WebView2-SDK-LICENSE.txt), [SDK notices](docs/notices/WebView2-SDK-NOTICE.txt) and [webview2-rs MIT license](docs/notices/webview2-rs-MIT.txt). Windows 10 and 11 use the system WebView2 Runtime. Both Windows 7 installers include a separate copy of Microsoft Edge WebView2 Runtime 109 in `WebView2`. Its Microsoft license and privacy notice are in `docs/notices/WebView2-Runtime-LICENSE.txt` (source file `packaging/WebView2-109.txt`).
 
 | Frontend component | License and credits |
 | --- | --- |

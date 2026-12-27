@@ -1194,16 +1194,123 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // Tauri panics on failure inside its setup hook. Report a missing
-    // dependency before opening the disposable profile or loading any ROM.
+#[cfg(target_vendor = "win7")]
+fn check_webview() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = std::env::current_exe()?.with_file_name("WebView2");
+    let repair = "The included WebView2 runtime is missing or damaged. Run the Windows 7 installer again to repair it.";
+    let arch = if cfg!(target_arch = "x86") {
+        "x86"
+    } else {
+        "x64"
+    };
+    if !runtime.join("msedgewebview2.exe").is_file()
+        || !runtime.join("msedge.dll").is_file()
+        || !runtime
+            .join("EBWebView")
+            .join(arch)
+            .join("EmbeddedBrowserWebView.dll")
+            .is_file()
+    {
+        return Err(repair.into());
+    }
+    // SAFETY: Windows permits process environment changes. Select the runtime before
+    // the version probe and before Tauri starts any editor or Logger webviews.
+    unsafe { std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", runtime) };
+    let version = tauri::webview_version().map_err(|_| repair)?;
+    if !version.starts_with("109.") {
+        return Err(repair.into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_vendor = "win7"))]
+fn check_webview() -> Result<(), Box<dyn std::error::Error>> {
     tauri::webview_version().map_err(|error| {
         format!(
             "WebView2 is unavailable. Install Microsoft Edge WebView2 Runtime and try again. {error}"
         )
     })?;
+    Ok(())
+}
+
+// A browser process can retain a file after the last window closes. Only
+// retry sessions explicitly retired by their owner, never another live copy.
+fn new_session_dir(root: &std::path::Path) -> std::io::Result<tempfile::TempDir> {
+    std::fs::create_dir_all(root)?;
+    for entry in std::fs::read_dir(root)?.flatten() {
+        let marker = entry.path();
+        if marker.extension().is_none_or(|ext| ext != "pending")
+            || !entry.file_type().is_ok_and(|t| t.is_file())
+            || !marker
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| {
+                    s.strip_prefix("session-").is_some_and(|id| {
+                        id.len() == 6 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                })
+        {
+            continue;
+        }
+        let retired = marker.with_extension("");
+        if std::fs::remove_dir_all(&retired).is_ok() || matches!(retired.try_exists(), Ok(false)) {
+            let _ = std::fs::remove_file(marker);
+        }
+    }
+    tempfile::Builder::new()
+        .prefix("session-")
+        .rand_bytes(6)
+        .tempdir_in(root)
+}
+
+fn retire_session(dir: tempfile::TempDir, retries: u8) -> std::io::Result<()> {
+    for _ in 0..retries {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if std::fs::remove_dir_all(dir.path()).is_ok() {
+            return Ok(());
+        }
+    }
+    match std::fs::remove_dir_all(dir.path()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        // Sharing violation, lock violation, or a directory still receiving writes.
+        Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33 | 145)) => {
+            std::fs::File::create_new(dir.path().with_extension("pending"))?;
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_profile_is_cleaned_on_next_launch_without_touching_live_sessions() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let live = new_session_dir(root.path()).unwrap();
+    let closing = new_session_dir(root.path()).unwrap();
+    let path = closing.path().to_owned();
+    let lock = std::fs::File::options()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .open(path.join("cache"))
+        .unwrap();
+    retire_session(closing, 0).unwrap();
+    let second = new_session_dir(root.path()).unwrap();
+    assert!(path.exists());
+    drop(lock);
+    let _next = new_session_dir(root.path()).unwrap();
+    assert!(!path.exists() && !path.with_extension("pending").exists());
+    assert!(live.path().exists() && second.path().exists());
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Tauri panics on failure inside its setup hook. Report a missing
+    // dependency before opening the disposable profile or loading any ROM.
+    check_webview()?;
     let context = tauri::generate_context!();
-    let dir = tempfile::Builder::new().prefix("bimmerstein-").tempdir()?;
+    let dir = new_session_dir(&std::env::temp_dir().join("BimmerStein"))?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     let config_dir = match std::env::var_os("BIMMERSTEIN_PILOT_CONFIG") {
         Some(p) if p.is_empty() || p == ":temporary:" => dir.path().to_owned(),
@@ -1369,15 +1476,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(context)?;
     app.run_return(|_, _| {});
-    // Closing during startup can leave WebView2 finishing its first cache writes.
-    // Retry only while this launch's disposable profile is still in use.
-    for _ in 0..80 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if std::fs::remove_dir_all(dir.path()).is_ok() {
-            return Ok(updater.launch_pending()?);
-        }
-    }
-    let cleanup = dir.close();
+    let cleanup = retire_session(dir, 80);
     updater.launch_pending()?;
     Ok(cleanup?)
 }

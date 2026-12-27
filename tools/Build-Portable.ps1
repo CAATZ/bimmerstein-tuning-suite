@@ -5,6 +5,7 @@ param(
     [ValidateSet('windows-x64','windows-x86','win7-x64-experimental','win7-x86-experimental')]
     [string]$Platform = 'windows-x64',
     [string]$WebView2Sdk,
+    [string]$WebView2Runtime,
     [string[]]$UpdateCertificate,
     [string]$UpdateFixtureKey,
     [string]$OutputRoot
@@ -29,6 +30,28 @@ $app = Join-Path $out 'portable'
 $arch = $Platform.Split('-')[1]
 $cpu = if ($arch -eq 'x86') { 'i686' } else { 'x86_64' }
 $legacy = $Platform.StartsWith('win7-')
+if ($legacy) {
+    if (!$WebView2Runtime) { throw 'Supply the fixed WebView2 109 runtime directory for this target.' }
+    $WebView2Runtime = (Resolve-Path -LiteralPath $WebView2Runtime).Path
+    # Pin the entire application-local payload, including the architecture-specific loader.
+    $expected = @{
+        x64 = '402F13DA63F1F295B6EBD881A20D2B1D66D2824206294F7E6BEA2FA09AB70E01'
+        x86 = '471BE0639844F2E062BD23521217F3E9A9E8EB9050B5981AE7B8850328889310'
+    }
+    [string[]]$inventory = foreach ($file in Get-ChildItem -LiteralPath $WebView2Runtime -Recurse -Force) {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected runtime link.' }
+        if ($file.PSIsContainer) { continue }
+        $path = [IO.Path]::GetRelativePath($WebView2Runtime, $file.FullName).Replace('\','/')
+        $path + ' ' + (Get-FileHash -LiteralPath $file.FullName).Hash
+    }
+    [Array]::Sort($inventory, [StringComparer]::Ordinal)
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($inventory -join [char]10))
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -ne $expected[$arch]) {
+        throw "Expected the complete WebView2 109.0.1518.78 $arch fixed runtime."
+    }
+} elseif ($WebView2Runtime) {
+    throw 'Only Windows 7 builds include WebView2.'
+}
 $vendor = if ($legacy) { 'win7' } else { 'pc' }
 $target = "$cpu-$vendor-windows-msvc"
 $config = Get-Content -Raw "$root/desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
@@ -133,6 +156,8 @@ if ($legacy) {
     Copy-Item -LiteralPath "$sdk/build/native/$arch/WebView2Loader.dll" -Destination $app
     Copy-Item -LiteralPath "$sdk/LICENSE.txt" -Destination "$app/docs/notices/WebView2-SDK-LICENSE.txt"
     Copy-Item -LiteralPath "$sdk/NOTICE.txt" -Destination "$app/docs/notices/WebView2-SDK-NOTICE.txt"
+    Copy-Item -LiteralPath $WebView2Runtime -Destination "$app/WebView2" -Recurse -Force
+    Copy-Item -LiteralPath "$root/packaging/WebView2-109.txt" -Destination "$app/docs/notices/WebView2-Runtime-LICENSE.txt"
 }
 $modules = "$root/desktop/node_modules"
 $licenses = @{

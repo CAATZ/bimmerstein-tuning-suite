@@ -14,7 +14,7 @@ Choose the package for your Windows installation from the release assets. All pa
 
 - **Windows 10 or 11, 64-bit** — Use the `windows-x64` installer or extract the entire portable ZIP and open `BimmerStein-Tuning-Suite.exe`.
 - **Windows 10, 32-bit** — Choose the `windows-x86` installer. Both modern architectures require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-- **Windows 7 SP1, experimental** — Choose `win7-x86-experimental` for 32-bit Windows or `win7-x64-experimental` for 64-bit Windows. Install only on a system with the Universal C Runtime (KB2999226 or later) and WebView2 Runtime 109 already available. Setup does not install these prerequisites. WebView2 109 no longer receives security updates. Native Windows 7 operation remains unverified.
+- **Windows 7 SP1, experimental** — Choose **Win7 x86** for 32-bit Windows or **Win7 x64** for 64-bit Windows. Both installers include WebView2 109 for this application only. The Universal C Runtime (KB2999226 or later) is still required. WebView2 109 no longer receives security updates. Users with an earlier Beta 4 installer can run the refreshed installer directly.
 
 Setup installs for your Windows account. Launch the app from Start or the optional desktop shortcut. Each installer has its own program folder and uninstall entry. All Rust builds share settings. For direct FTDI access, the driver library must match the application's architecture.
 

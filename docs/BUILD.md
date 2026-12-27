@@ -46,7 +46,7 @@ cargo fetch --locked --target i686-pc-windows-msvc --manifest-path engine/Cargo.
 ./tools/Build-Installer.ps1 -Platform windows-x86
 ```
 
-For experimental Windows 7 SP1 support, download the original [Microsoft.Web.WebView2 1.0.1518.46 NuGet package](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.1518.46) to the source root. The build verifies its SHA-256 and uses its architecture-specific loader and notices. The runtime itself is a separate prerequisite. The Windows 7 targets require building the standard library from source. Run the following in a separate PowerShell 7 session.
+For experimental Windows 7 SP1 support, download the original [Microsoft.Web.WebView2 1.0.1518.46 NuGet package](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.1518.46) to the source root. The build verifies its SHA-256 and uses its architecture-specific loader and notices. The Windows 7 targets require building the standard library from source. Supply the matching Microsoft WebView2 fixed runtime 109.0.1518.78 in `runtime/x64` and `runtime/x86` with `msedgewebview2.exe` directly inside each folder. The script checks the full file inventory for each architecture. See `packaging/WebView2-109.txt` for runtime license terms. Run the following in a separate PowerShell 7 session.
 
 ```powershell
 $env:RUSTUP_TOOLCHAIN = 'nightly-2026-12-16'
@@ -58,12 +58,12 @@ foreach ($arch in 'x86','x64') {
     foreach ($manifest in $std,'desktop/src-tauri/Cargo.toml','engine/Cargo.toml') {
         cargo fetch --locked --target $target --manifest-path $manifest
     }
-    ./tools/Build-Portable.ps1 -Platform "win7-$arch-experimental" -WebView2Sdk $sdk
+    ./tools/Build-Portable.ps1 -Platform "win7-$arch-experimental" -WebView2Sdk $sdk -WebView2Runtime "./runtime/$arch"
     ./tools/Build-Installer.ps1 -Platform "win7-$arch-experimental"
 }
 ```
 
-Windows 7 requires the [Universal C Runtime](https://support.microsoft.com/en-us/servicing/os/windows/2020/04/update-for-universal-c-runtime-in-windows) and WebView2 Runtime 109. Use a current runtime on modern Windows. These experimental builds have only been exercised with WebView2 109 on a modern host.
+Windows 7 requires the [Universal C Runtime](https://support.microsoft.com/en-us/servicing/os/windows/2020/04/update-for-universal-c-runtime-in-windows) on the target computer. Both Windows 7 installers include WebView2 109 for the application only. It no longer receives security updates. Windows 10 and 11 builds use the system runtime and reject the fixed runtime option.
 
 To stage another build without replacing earlier packages, pass the same fresh folder to both scripts with `-OutputRoot .local/candidate`. The scripts keep the Cargo build cache at `release/target`. For non-default platforms, the output still goes under the platform name within that folder.
 

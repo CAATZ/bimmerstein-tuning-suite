@@ -23,6 +23,13 @@ if ($config.identifier -ne 'com.bimmerstein.tuningsuite.rust' -or
 }
 $numericVersion = "$($Matches[1]).$($Matches[2])"
 $name = "BimmerStein-Tuning-Suite-$version-$Platform"
+$bundled = Test-Path -LiteralPath "$app/WebView2/msedgewebview2.exe"
+if ($bundled -ne $Platform.StartsWith('win7-')) {
+    throw 'Only Windows 7 installers require and include WebView2.'
+}
+if ($bundled -and (Get-Item -LiteralPath "$app/WebView2/msedgewebview2.exe").VersionInfo.ProductVersion -ne '109.0.1518.78') {
+    throw 'Unexpected bundled WebView2 version.'
+}
 $setup = "$out/$name-Setup.exe"
 if ((Test-Path -LiteralPath $setup) -or (Test-Path -LiteralPath "$setup.sha256")) {
     throw "Installer or checksum already exists at $setup."
@@ -51,7 +58,12 @@ try {
 
 $defines = @()
 if ($Platform.Contains('-x86')) { $defines += '/DWin32Build' }
-if ($Platform.StartsWith('win7-')) { $defines += '/DLegacyBuild' }
+if ($bundled) {
+    $terms = Join-Path $out 'SetupTerms.txt'
+    Get-Content -Raw -LiteralPath "$app/docs/notices/WebView2-Runtime-LICENSE.txt","$app/LICENSE" |
+        Set-Content -LiteralPath $terms -Encoding utf8BOM
+    $defines += '/DLegacyBuild', "/DRuntimeTerms=$terms"
+}
 & $CompilerPath /Q @defines "/DAppVersion=$version" "/DNumericVersion=$numericVersion" "/DPayload=$app" "/O$out" "/F$name-Setup" "$root/packaging/preview.iss"
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw 'Inno Setup compilation failed.' }
 (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() + "  $name-Setup.exe" |

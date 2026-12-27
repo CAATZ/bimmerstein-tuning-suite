@@ -4,7 +4,7 @@ This guide covers Rust Preview 0.2.0 Beta 4 for Windows. All new development is 
 
 **Moving from Python?** Install Rust in a separate folder. You can keep both editions installed. Rust uses its own settings, does not import Python settings automatically and cannot load Python plugins. Add your XML or XDF files in **Definition Manager** before opening a ROM.
 
-Run the installer matching your Windows architecture and launch the Rust Preview from Start, or extract the entire Windows x64 portable ZIP and open the editor from that folder. The desktop requires Microsoft Edge WebView2 Runtime. The experimental Windows 7 SP1 builds require WebView2 109 and the Universal C Runtime. For direct FTDI access, use a driver library matching the application's architecture.
+Run the installer matching your Windows architecture and launch the Rust Preview from Start, or extract the entire Windows x64 portable ZIP and open the editor from that folder. Windows 10 and 11 use the installed Microsoft Edge WebView2 Runtime. The experimental Windows 7 SP1 installers include WebView2 109 and require the Universal C Runtime. Setup shows the destination before installation and reuses the existing folder on upgrades. For direct FTDI access, use a driver library matching the application's architecture.
 
 Work on copies and keep a backup of each original BIN and its definition. DS2 logging is read-only. Testing has covered replay and simulation. Physical adapters and vehicle communication remain unverified. The editor does not flash ECUs.
 
