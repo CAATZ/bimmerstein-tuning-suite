@@ -140,6 +140,18 @@ await runPilot(async (page,dir)=>{
   await open();
   await target.fill("1600 2015");
   await preview();
+  await button("Source").click();
+  await boundary.selectOption("linear");
+  assert.ok(await button("Result").isDisabled());
+  await button("Cancel").click();
+  await choice("Keep editing");
+  assert.equal(await target.inputValue(),"1600 2015","Invalidating a preview leaves the custom axis unsaved");
+  await button("Reload Source").click();
+  await choice("Discard local work");
+  assert.equal(await target.inputValue(),"1600 1920");
+  await boundary.selectOption("hold");
+  await target.fill("1600 2015");
+  await preview();
   await cell(0).click();
   await key("Shift+ArrowRight");
   await key("F2");

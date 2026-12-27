@@ -160,31 +160,40 @@ import {differenceScale} from "./theme";
 import {preciseText} from "./numeric";
 export {heat,differenceScale, palettes, type Palette} from "./theme";
 
-export type Reference="original"|{id:number;index:number;name:string;cells?:Value[][];issue:string};
+export type Reference={id:number;index:number;name:string;cells?:Value[][];issue:string};
 
-export function differences(view:View,ref:Reference,raw:boolean,percent:boolean,light:boolean){
+export function comparisonDetail(current:number,source:number){
+  const percent=compareValue(current,source,true,12);
+  return compareValue(current,source,false,12)+" · "+percent+(percent==="From zero"?" (percentage undefined)":"");
+}
+
+export function differences(view:View,ref:Pick<Reference,"name"|"cells"|"issue">|"original",raw:boolean,percent:boolean,light:boolean){
   const name=ref==="original"?"Revert point":ref.name;
   const issue=ref==="original"?"":ref.issue;
-  let extent=0;
+  let extent=0, changed=false;
   const rows=view.cells.map((cells,r)=>cells.map((v,c)=>{
     const other=ref==="original"?v:ref.cells?.[r]?.[c];
-    if(!other)return {delta:NaN,title:name+(ref==="original" || ref.cells?" · No matching cell":" · Loading…")};
     const current=raw?v.raw??v.real:v.real;
+    const description="Current "+(raw?"raw ":"")+current+" · "+name;
+    if(!other)return {delta:NaN,label:"—",title:description+(ref==="original" || ref.cells?" · No matching cell":" · Loading…")};
     const source=ref==="original"?(raw?v.original_raw??current:v.original_real):(raw?other.raw??other.real:other.real);
     const sourceLabel=raw?"raw "+source:preciseText(ref==="original"?v.original:other.text,source);
-    const title=name+" · "+sourceLabel;
-    if(issue)return {delta:NaN,title:title+" · "+issue};
+    const title=description+" · "+sourceLabel;
+    if(issue)return {delta:NaN,label:"",title:title+" · "+issue};
     const absolute=current-source;
+    if(absolute!==0)changed=true;
     const delta=percent && absolute!==0 ? 100*absolute/Math.abs(source) : absolute;
     if(Number.isFinite(delta))extent=Math.max(extent,Math.abs(delta));
-    const label=Number.isFinite(delta)?compareValue(current,source,percent)
-      :"From zero ("+compareValue(current,source,false)+") · percentage undefined";
-    return {delta,title:title+" · Δ "+label};
+    const label=compareValue(current,source,percent);
+    return {delta,label,title:title+" · Δ "+comparisonDetail(current,source)};
   }));
   const {stops,style}=differenceScale(light,extent);
   const unavailable="background:repeating-linear-gradient(135deg,var(--panel) 0 4px,var(--bar) 4px 8px);color:var(--text)";
-  const cells=rows.map(row=>row.map(({delta,title})=>({title,style:issue?"":Number.isFinite(delta)?style(delta):unavailable})));
-  return {name,cells,extent,stops,issue};
+  const cells=rows.map(row=>row.map(({delta,label,title})=>({
+    label,title,direction:delta>0?"up":delta<0?"down":undefined,
+    style:issue?"":Number.isFinite(delta)?style(delta):unavailable
+  })));
+  return {name,cells,extent,stops,issue,changed};
 }
 
 export function sparseArea(cells:Set<number>,width:number):Area {
@@ -200,8 +209,8 @@ export function sparseArea(cells:Set<number>,width:number):Area {
   return area;
 }
 
-export function compareValue(current:number,source:number,percent:boolean) {
+export function compareValue(current:number,source:number,percent:boolean,digits=5) {
   if(percent && source===0) return current===0?"0%":"From zero";
   const delta=(current-source)*(percent?100/Math.abs(source):1);
-  return (delta>0?"+":"")+Number(delta.toPrecision(5))+(percent?"%":"");
+  return (delta>0?"+":"")+Number(delta.toPrecision(digits))+(percent?"%":"");
 }

@@ -84,8 +84,10 @@ await launch(async({page,id,button,gallery,open,choose,shot,size,settle,drag})=>
   assert.deepEqual(await bounds(),[narrower,wider],"Freeform must restore reordered panes and custom splits");
   assert.match(await button("Layouts").getAttribute("title"),/Side by side/);
   await button("Maximize",a).click();
+  await button("Restore",a).waitFor();
   await fill();
   await button("Restore",a).click();
+  await button("Maximize",a).waitFor();
   assert.deepEqual(await bounds(),[narrower,wider]);
   await choose("Stacked");
   await choose("Restore previous");

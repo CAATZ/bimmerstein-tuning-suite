@@ -1,6 +1,6 @@
 <script lang="ts">
   import {invoke} from "@tauri-apps/api/core";
-  import type {View,AnalysisSelection,AnalysisSource} from "./logger";
+  import {isRecordingSelection, type View, type AnalysisSelection, type AnalysisSource} from "./logger";
   import {coarseTicks} from "./surface";
   import {differenceLabel,scaleLabels} from "./numeric";
 
@@ -73,8 +73,10 @@
   const missing = $derived(roles.filter(key=>(maf || key!=="maf_voltage") && !options.some(c=>c.id===channels[key])));
   const count=$derived(selection?selection.interval.last-selection.interval.first+1:view.samples.length);
   const duplicateTrim=$derived(maf && channels.learning===channels.correction);
-  const moving=$derived(view.playing && !(selection && view.total!==null));
-  const ready = $derived(view.connected && !moving && count > 0 && !missing.length && !duplicateTrim);
+  const fixed=$derived(isRecordingSelection(view,selection));
+  const readable=$derived(view.connected || fixed);
+  const moving=$derived(view.playing && !fixed);
+  const ready = $derived(readable && !moving && count > 0 && !missing.length && !duplicateTrim);
   const report = $derived(captured?.session===view.session && clip===selection &&
     (clip || captured?.count===view.count && captured?.entries.every(e=>view.entries.some(v=>v.id===e.id && v.units===e.units))) ? result : undefined);
   const canReview = $derived(ready && report?.fit.length && !report.problem && !report.missing.length);
@@ -192,7 +194,7 @@
   {#if busy}<p role="status">Analyzing samples…</p>
   {:else if failure}<p class="failed" role="alert">{failure}</p>
   {:else if duplicateTrim}<p class="failed" role="alert">Choose different channels for Learning and Correction to avoid adding the same trim twice.</p>
-  {:else if !view.connected || !count}<p>Capture or replay samples containing the required channels.</p>
+  {:else if !readable || !count}<p>Capture or replay samples containing the required channels.</p>
   {:else if moving}<p>Pause the logger to analyze these samples.</p>
   {:else if missing.length}<p>Assign channels for {missing.map(key=>labels[key]).join(", ")}.{#if missing.some(k=>k in gates)} You can turn off optional checks under Sample filters.{/if}</p>
   {:else if report}

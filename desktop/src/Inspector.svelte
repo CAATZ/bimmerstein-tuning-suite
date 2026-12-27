@@ -4,9 +4,9 @@
   import {editSteps} from "./edit-steps";
   import {description,label} from "./workspace";
   import { hex, read, type Area, type View, type Position } from "./document";
-  let {grid,pos,flagBit,compare,detailText,selection,raw:rawMode,openTable,overlay,metadataOnly,editing,busy,cancel}:{
+  let {grid,pos,flagBit,compare,sourceDelta,detailText,selection,raw:rawMode,openTable,overlay,metadataOnly,editing,busy,cancel}:{
     selection:Area|null;raw:boolean;flagBit?:number;openTable:(index:number)=>void;
-    grid:View; pos:Position; compare?:View; detailText?:string; metadataOnly:boolean; editing:boolean; busy:boolean; cancel:()=>void;
+    grid:View; pos:Position; compare?:View; sourceDelta?:string; detailText?:string; metadataOnly:boolean; editing:boolean; busy:boolean; cancel:()=>void;
     overlay:({id:string|null; sample?:number}|null)[];
   }=$props();
   const cell=$derived(pos.row!==null && pos.col!==null);
@@ -55,12 +55,16 @@
     <dt title="Value at the last revert point">Original</dt><dd data-testid="original">{metadataOnly||!value?"—":label({...value,text:value.original,real:value.original_real},false,cell?grid.step:0)}</dd>
     {#if !metadataOnly && value && !grid.choices.length}
       <dt>Original raw</dt><dd>{value.original_raw??value.raw??"—"}</dd>
-      <dt>Difference</dt><dd>{delta>0?"+":""}{delta} {dataUnit}</dd>
+      <dt title="Change since the last revert point">{compare || detailText?"Local Δ":"Difference"}</dt><dd>{delta>0?"+":""}{delta} {dataUnit}</dd>
     {/if}
     {#if detailText && !metadataOnly}<dt>Overlay</dt><dd>{detailText}</dd>{/if}
     {#if compare && !metadataOnly}
       {@const reference=read(compare,pos)}
       <dt>Compare</dt><dd>{label(reference,rawMode,cell?compare.step:0)} {rawMode && reference.raw!==null?"raw":unitAt(compare)}</dd>
+      {#if sourceDelta}
+        <dt title="Active value minus the paired source">Source Δ</dt>
+        <dd>{sourceDelta}</dd>
+      {/if}
     {/if}
     {#if grid && cell && !metadataOnly && !grid.choices.length && !grid.word}
       {@const steps=editSteps(grid,rawMode)}

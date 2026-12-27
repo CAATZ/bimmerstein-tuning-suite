@@ -481,6 +481,10 @@ impl Source {
                 "Read-only inspection. Saving is disabled for this XML checksum method.".into(),
             );
         }
+        self.protect_reference(destination)
+    }
+
+    pub(super) fn protect_reference(&self, destination: &Path) -> Result<(), String> {
         if self
             .reference
             .as_ref()

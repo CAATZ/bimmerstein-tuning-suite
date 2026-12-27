@@ -29,10 +29,10 @@
   import {editSteps,stepKey} from "./edit-steps";
   import TableHeader from "./TableHeader.svelte";
   import {layoutLabel} from "./layout";
-  import { fitGrid, measure, studio, arrange, minimizedHeight, elideMiddle, label as formatValue, type Placement } from "./workspace";
+  import { compactComparison, fitGrid, measure, studio, arrange, minimizedHeight, elideMiddle, label as formatValue, type Placement } from "./workspace";
   import { protectGridEdges } from "./grid-edges";
   import {scaleLabels} from "./numeric";
-  import { editSummary, sparseArea, compareValue, rectangle, regionText, type ImportMode, type Operation, apply, patched, type Applied, documents, heat, read, palettes, type Palette, type Action, type Position, type View, type Value } from "./document";
+  import { editSummary, sparseArea, comparisonDetail, rectangle, regionText, type ImportMode, type Operation, apply, patched, type Applied, documents, heat, read, palettes, type Palette, type Action, type Position, type View, type Value } from "./document";
 
   import {comparisonIssue,home,sameUnit,type ChartSource} from "./chart";
   import Surface from "./Surface.svelte";
@@ -60,7 +60,10 @@
     kind=$derived(this.view.tables[this.index].kind);
     refreshing?:number;
     reference=$state.raw<Reference>();
-    percent=$state(false);
+    // A temporary local view must leave the paired or table comparison intact.
+    localMode=$state<string>();
+    tableMode=$state("Values");
+    displayMode=$derived(this===currentTab?comparisonMode:this.localMode??(this.reference?this.tableMode:undefined));
     pasted=$state.raw<Map<number,string>>();
     pasteDepth=0;
     placement = $state<Placement>({mode:"normal"});
@@ -71,7 +74,11 @@
     rangeEnd = $state.raw<Position|null>(null);
     sparse = $state.raw<Set<number>|null>(null);
     raw = $state(false);
-    delta=$derived(this.reference?compareCells(this.view,this.reference,this===currentTab?raw:this.raw,this.percent,light):undefined);
+    delta=$derived.by(()=>{
+      const ref=this.localMode?"original":this.reference??(this===currentTab && compare && !pairIssue && this.kind!=="Switch"
+        ?{name:"Source",cells:compare.cells,issue:""}:undefined);
+      return ref?compareCells(this.view,ref,this===currentTab?raw:this.raw,this.displayMode==="Percent",light):undefined;
+    });
     open = $state(true);
     chart = $state(false);
     chartPlace = $state<Placement>({mode:"normal"});
@@ -146,7 +153,7 @@
   let sparse = $derived(currentTab?.sparse);
   let selection = $derived(sparse ? sparseArea(sparse,grid.x.length) : anchor ? rectangle(anchor,currentTab?.rangeEnd??pos) : null);
   let editArea = $derived(selection ?? rectangle(pos,pos));
-  let compareMode=$state("Source");
+  let compareMode=$state("Values");
   let value = $derived(grid && read(grid, pos));
   let draft = $state<string | null>(null);
   // Retyping the same text is still an intentional fill of the selection.
@@ -179,6 +186,9 @@
   });
   let compare = $derived(!currentTab?.reference && donor && donor.x.length===grid.x.length && donor.y.length===grid.y.length ? donor : undefined);
   const pairIssue=$derived(compare?comparisonIssue(grid,compare):"");
+  const comparisonMode=$derived(currentTab?.localMode ?? (currentTab?.reference
+    ? currentTab.reference.cells && !currentTab.reference.issue ? currentTab.tableMode : undefined
+    : compare && !pairIssue && mode!=="Switch" ? compareMode : undefined));
   let sameAxes=$derived(compare && !pairIssue && compare.x.every((v,i)=>v.real===grid.x[i].real && v.text===grid.x[i].text) &&
     compare.y.every((v,i)=>v.real===grid.y[i].real && v.text===grid.y[i].text));
   let saveAfterEdit = false;
@@ -260,13 +270,7 @@
     void savePreferences(editor).catch(e=>error=String(e));
   });
   function windowSize(t:Tab, current:boolean):ReturnType<typeof measure> {
-    const projection=current && compare
-      ? (p:Position)=>{
-          const axis=p.row===null || p.col===null;
-          return axis && sameAxes?"":comparison(read(grid,p),read(compare!,p),axis);
-        }
-      : undefined;
-    const size=measure(t.view,current?raw:t.raw,compact,scale,fontSize,projection,100/uiSize);
+    const size=measure(t.view,current?raw:t.raw,compact,scale,fontSize,100/uiSize);
     if(t.kind==="Switch"){
       // Fit expanded raw details in a fresh freeform window. A manual size still wins.
       size.height=Math.max(size.height,t.switchHeight+t.titleHeight+Math.ceil(64*scale));
@@ -398,7 +402,7 @@
       }
       panels=panels.filter(t=>!removed.has(t));
       if(pair.some(w=>removed.has(w.tab))){compared=false;pair=[];}
-      for(const t of panels)if(t.reference && t.reference!=="original" && t.reference.id===id)t.reference=undefined;
+      for(const t of panels)if(t.reference?.id===id)t.reference=undefined;
       update(fresh,false);
       if(currentTab && removed.has(currentTab)){
         focus=false;
@@ -619,8 +623,7 @@
     const a=currentTab!;
     a.reference=b.reference=undefined;
     compareWith({tab:a,chart:false},{tab:b,chart:false});
-    compareMode="Difference";
-    status="Comparing "+a.view.name+" and "+b.view.name;
+    compareMode="Values";
   }
   function reversePair(){
     if(!peer)return;
@@ -630,16 +633,23 @@
   }
   function nextDifference(dir:number){
     if(!compare||!numeric||!editable)return;
+    const local=currentTab?.localMode;
     const count=grid.x.length+grid.y.length;
     const cols=grid.x.length, total=count+cols*grid.y.length;
     const start=pos.row===null?pos.col!:pos.col===null?cols+pos.row:count+pos.row*cols+pos.col;
     for(let step=1;step<=total;step++){
       const i=(total+start+dir*step)%total;
       const p=i<cols?{row:null,col:i}:i<count?{row:i-cols,col:null}:{row:Math.floor((i-count)/cols),col:(i-count)%cols};
-      const v=read(grid,p),other=read(compare,p);
-      if(raw?v.raw!==other.raw||v.raw===null&&v.real!==other.real:v.real!==other.real||v.raw===null&&v.text!==other.text){
-        select(p);void focusGrid();return;
+      const v=read(grid,p);
+      if(local){
+        if(!v.change)continue;
+      }else{
+        const other=read(compare,p);
+        const differs=raw?v.raw!==other.raw||v.raw===null&&v.real!==other.real
+          :v.real!==other.real||v.raw===null&&v.text!==other.text;
+        if(!differs)continue;
       }
+      select(p);void focusGrid();return;
     }
     status="No differences in this table";
   }
@@ -673,6 +683,7 @@
     }
     if(!a.chart && !b.chart && sources.some(s=>s.id===b.tab.id && s.active===b.tab.index)){
       a.tab.reference=b.tab.reference=undefined;
+      a.tab.localMode=b.tab.localMode=undefined;
     }
   }
   function chooseDonor(id:number){
@@ -925,7 +936,7 @@
         t.view={...t.view,id:t.id,revision:generation};
         if(t.refreshing!==undefined)refreshTable(t,fresh[t.id]);
         const ref=t.reference;
-        if(ref && ref!=="original"){
+        if(ref){
           if(ref.id===id)t.reference=undefined;
           else setReference(t,fresh[remap(ref.id)],ref.index);
         }
@@ -1016,7 +1027,7 @@
     }).catch(e=>error=String(e));
   });
 
-  async function focusGrid() {
+  async function focusGrid(reveal=true) {
     await tick();
     if (draft !== null) editor?.focus();
     else if(!document.activeElement?.matches('.frame table [tabindex="0"]')){
@@ -1024,7 +1035,7 @@
       // Keep the linked cell visible without taking the camera's + and arrow keys.
       const plot=chartActive?document.querySelector<HTMLElement>(".frame.active [data-testid=plot]"):null;
       (plot?.offsetWidth?plot:cell)?.focus({preventScroll:true});
-      cell?.scrollIntoView({block:"nearest",inline:"nearest"});
+      if(reveal)cell?.scrollIntoView({block:"nearest",inline:"nearest"});
     }
   }
 
@@ -1065,7 +1076,7 @@
     docs=next;
     for(const tab of panels){
       const ref=tab.reference;
-      if(ref && ref!=="original" && ref.id===doc.id && (refresh || !ref.cells))setReference(tab,doc,ref.index);
+      if(ref?.id===doc.id && (refresh || !ref.cells))setReference(tab,doc,ref.index);
       if(tab.id!==doc.id)continue;
       if(tab.index===doc.active){
         tab.refreshing=undefined;
@@ -1336,8 +1347,8 @@
   }
   function graphSource(tab:Tab):ChartSource|undefined{
     const ref=tab.reference;
-    if(ref && ref!=="original"?ref.issue:pairIssue)return;
-    const other=ref&&ref!=="original"?ref:tab===currentTab?compare:tab===peer?grid:undefined;
+    if(ref?ref.issue:pairIssue)return;
+    const other=ref??(tab===currentTab?compare:tab===peer?grid:undefined);
     if(other?.cells && other.cells.length===tab.view.y.length && other.cells[0].length===tab.view.x.length)
       return {cells:other.cells,name:other.name+(!ref && !sameAxes?" · by position":"")};
   }
@@ -1448,23 +1459,43 @@
     ];
   }
 
+  function comparisonHint(source:View){
+    if(currentTab?.localMode)return "Local changes from revert point";
+    if(!compare)return "Dimensions differ · "+source.y.length+" × "+source.x.length+" → "+grid.y.length+" × "+grid.x.length;
+    if(pairIssue)return pairIssue+" · Inspect separately";
+    if(!sameAxes)return "Different breakpoints · Comparing by position";
+    return "Edits apply to the active BIN";
+  }
+  function localSummary(tab:Tab,compact=false){
+    if(tab.delta?.changed)return compact?"Local Δ":"Local changes · Δ from revert point";
+    if(tab.view.x.some(v=>v.change) || tab.view.y.some(v=>v.change))return "Local axis changes only";
+    return "No local changes";
+  }
+  function setComparisonMode(next:string){
+    if(!currentTab || !comparisonMode)return;
+    if(currentTab.localMode)currentTab.localMode=next;
+    else if(currentTab.reference)currentTab.tableMode=next;
+    else compareMode=next;
+  }
   function compareItems(){
     const tab=currentTab;
     const disabled=!tab||!numeric||!editable;
-    const original=tab?.reference==="original";
-    function set(ref?:Reference){
-      if(ref){compared=false;pair=[];}
-      if(tab)tab.reference=ref;
-      void focusGrid();
+    function toggleLocal(){
+      if(!tab)return;
+      tab.localMode=tab.localMode?undefined:comparisonMode==="Percent" || comparisonMode==="Difference"?comparisonMode:"Values";
+      void focusGrid(false);
     }
     return [
-      {name:"Show Changes",hint:"Compare with the original values or last revert point",checked:original,disabled,run:()=>set(original?undefined:"original")},
+      {name:"Show Local Changes",hint:"Compare this table with its last revert point. Toggle again to return.",checked:!!tab?.localMode,disabled,run:toggleLocal},
       {name:"Compare To Table…",hint:"Overlay a table from this BIN or another open BIN",disabled,run:()=>choosing=true},
-      ...["Percent","Absolute"].map((name,i)=>({
-        name,checked:tab?.percent===(i===0),disabled,
-        run:()=>{if(tab)tab.percent=i===0;void focusGrid();}
+      ...["Values","Difference","Percent"].map(value=>({
+        name:value==="Difference"?"Absolute":value,checked:comparisonMode===value,disabled:!editable||!comparisonMode,
+        run:()=>{setComparisonMode(value);void focusGrid(false);}
       })),
-      {name:"Clear overlay",hint:"Remove the comparison from this table",disabled:disabled||!tab?.reference,run:()=>set()}
+      {name:"Clear overlay",hint:"Remove local and table overlays",disabled:disabled||!(tab?.localMode||tab?.reference),run:()=>{
+        if(tab){tab.localMode=undefined;tab.reference=undefined;}
+        void focusGrid(false);
+      }}
     ];
   }
 
@@ -1534,8 +1565,15 @@
         for(let c=selection.left;c<=selection.right;c++) cells.add(r*width+c);
     }
     const i=p.row*width+p.col;
+    let next=p;
     if(!cells.delete(i))cells.add(i);
-    select(p);
+    else if(cells.size){
+      // Typing targets the cursor. Keep it inside the remaining selection.
+      const first=cells.values().next().value!;
+      next=pos.row!==null && pos.col!==null && cells.has(pos.row*width+pos.col)
+        ?pos:{row:Math.floor(first/width),col:first%width};
+    }
+    select(next);
     if(currentTab){
       if(cells.size)currentTab.sparse=cells;
       else currentTab.anchor=null;
@@ -1543,13 +1581,13 @@
     void focusGrid();
   }
 
-  function comparison(v:Value,reference:Value,axis=false){
-    if(pairIssue || compareMode==="Source" || mode==="Switch")
-      return formatValue(reference,raw && mode!=="Switch",axis?0:compare?.step);
+  function sourceDifference(v:Value,reference:Value){
     return raw && v.raw!==null && reference.raw!==null
-      ? compareValue(v.raw,reference.raw,compareMode==="Percent")
-      : compareValue(v.real,reference.real,compareMode==="Percent");
+      ? comparisonDetail(v.raw,reference.raw)
+      : comparisonDetail(v.real,reference.real);
   }
+  const sourceDelta=$derived(compare && !pairIssue && mode!=="Switch" && value
+    ? sourceDifference(value,read(compare,pos)) : undefined);
 
   function moveCursor(next:Position) {
     if(!currentTab)return;
@@ -1996,29 +2034,39 @@
 
 <svelte:window onkeydown={shortcut} />
 
-{#snippet point(p:Position,i:number,v:Value,min:number,max:number,paint=true,diff?:{style:string;title:string},axisLabel?:string)}
+{#snippet point(p:Position,i:number,v:Value,min:number,max:number,paint=true,axisLabel?:string)}
   {@const tab=tabs[i]}
   {@const current=i===activeTab}
   {@const axis=p.row===null || p.col===null}
   {@const rawCell=(current?raw:tab.raw) && v.raw!==null}
   {@const caption=axisLabel ?? formatValue(v,rawCell,axis?0:tab.step)}
+  {@const diff=axis?undefined:tab.delta?.cells[p.row!][p.col!]}
+  {@const source=axis && current && compare && !pairIssue && !tab.localMode && !sameAxes?read(compare,p):undefined}
+  {@const detail=source?"Current "+caption+" · Source "+formatValue(source,rawCell)+" · Δ "+sourceDifference(v,source):diff?.title}
+  {@const readout=tab.displayMode==="Source" && compare && !axis?formatValue(read(compare,p),rawCell,compare.step)
+    :tab.displayMode==="Difference" || tab.displayMode==="Percent"?diff?.label:undefined}
   {@const border=!axis && tab.pasted?.get(p.row!*tab.view.x.length+p.col!)}
   {@const id=p.row===null?"x-"+p.col:p.col===null?"y-"+p.row:"cell-"+p.row+"-"+p.col}
   {@const label=axis?axisTitle(tab.view,p.row===null,rawCell):tab.label}
   <svelte:element this={axis?"th":"td"} role={p.row===null?"columnheader":p.col===null?"rowheader":"gridcell"}
     data-testid={current?id:undefined} tabindex={current && same(p)?0:-1} aria-selected={current && inSelection(p)}
     aria-current={current && tab.hasCursor && same(p) ? "true" : undefined}
-    aria-label={label + (!axis && rawCell?" raw ":" ") + caption + (v.change ? ", raw "+v.change+" from original" : "") + (diff?", "+diff.title:"")}
+    aria-label={label + " " + (detail || (rawCell?"raw ":"")+caption) + (v.change ? ", raw "+v.change+" from original" : "")}
+    data-direction={tab.displayMode==="Values"?diff?.direction:undefined}
     class:linked={!current && linkSelection && peer===tab && currentTab?.hasCursor && inSelection(p)}
     class:crosshair={axis && (current || linkSelection&&peer===tab) && tab.hasCursor && (p.row===null ? pos.col===p.col : pos.row===p.row)}
     class:tracked={current && axis && (p.row===null ? overlay[1]?.nearest===p.col : overlay[2]?.nearest===p.row)}
     class:changed={!!v.change} data-change={v.change} aria-readonly={!v.editable}
-    title={axis?rawCell?formatValue(v,false):caption:diff?.title??((v.real+" "+tab.unit).trim()+(v.raw!==null?" · raw "+v.raw:""))}
+    title={detail??(axis?rawCell?formatValue(v,false):caption:(v.real+" "+tab.unit).trim()+(v.raw!==null?" · raw "+v.raw:""))}
     style={axis || !colors || !paint ? "" : diff?.style || heat((current?raw:tab.raw)?v.raw??v.real:v.real,min,max,paletteName)}
     onpointerdown={e=>pick(i,p,e)} oncontextmenu={e=>context(e,i,p)}
     onfocus={()=>{if(current){tab.hasCursor=true;if(!same(p))select(p);}}}
     ondblclick={()=>editPoint(i,p)}>
-    {caption}
+    {#if readout && !(current && same(p) && draft!==null)}
+      <small class="comparison-value">{paint?compactComparison(readout,tab.gridSize.characters[p.col!]):readout}</small>
+    {:else}
+      {caption}
+    {/if}
     {#if current && same(p) && draft!==null}
       <input bind:this={editor} type="text" aria-label={label} aria-invalid={!!error}
         value={draft} readonly={working} spellcheck={false} autocomplete="off"
@@ -2031,7 +2079,6 @@
         }} />
     {:else}
       {#if border}<span aria-hidden="true" class="paste-outline" style:border-style={border}></span>{/if}
-      {#if current && compare && (!axis || !sameAxes)}<small>{comparison(v,read(compare,p),axis)}</small>{/if}
     {/if}
   </svelte:element>
 {/snippet}
@@ -2107,9 +2154,11 @@
             <label>Source <select title={donor.path||donor.name} disabled={!editable} value={donor.id} onchange={e=>chooseDonor(Number(e.currentTarget.value))}>
               {#each sources as source}<option value={source.id} title={source.path||source.name}>{elideMiddle(source.name,160*scale,scale)}</option>{/each}
             </select></label>
-            {#if compare && mode!=="Switch" && !pairIssue}
-              <label>Show <select aria-label="Comparison value" bind:value={compareMode}>
-                <option>Source</option><option>Difference</option><option>Percent</option>
+            {#if comparisonMode}
+              <label><span>{currentTab?.localMode?localSummary(currentTab,true):"Show"}</span> <select aria-label="Comparison value" value={comparisonMode} onchange={e=>setComparisonMode(e.currentTarget.value)}>
+                <option>Values</option>
+                {#if !currentTab?.localMode}<option>Source</option>{/if}
+                <option value="Difference">Absolute</option><option>Percent</option>
               </select></label>
             {/if}
             <label>Import <select disabled={!editable} bind:value={importMode}>
@@ -2129,8 +2178,7 @@
               {/if}
             {/if}
             {#if mode!=="Switch"}<button disabled={!editable} onclick={review}>Review import…</button>{/if}
-            <small>{pairIssue ? pairIssue+" · Source values only" : compare ? sameAxes ? compareMode+" below each value" : "Different breakpoints · Comparing by position" :
-              "Dimensions differ · "+donor.y.length+" × "+donor.x.length+" → "+grid.y.length+" × "+grid.x.length}</small>
+            <small>{comparisonHint(donor)}</small>
           </div>
         {/if}
 
@@ -2200,7 +2248,9 @@
                 {@const range=counts?doc.raw_range+" raw":doc.range+" "+doc.unit}
                 <div class="axis top" title={xTitle+" · "+range}>
                   <span>{xTitle}</span>
-                  <small class:reference={!!tab.delta} title={tab.delta?.name}>{tab.delta?.issue || (delta?"Δ "+delta.name:"range "+range)}</small>
+                  <small class:reference={!!tab.delta} title={tab.delta?.name}>{tab.delta?.issue || (delta?
+                    (tab.localMode?localSummary(tab):tab.reference?delta.name:"Δ vs source")+" · "+(tab.displayMode==="Difference"?"Absolute":tab.displayMode)
+                    :"range "+range)}</small>
                 </div>
                 <div class="map">
                   {#if entry.kind==="3D"}
@@ -2219,13 +2269,13 @@
                         {#each columns as col}<col style:width={col+"px"}/>{/each}
                       </colgroup>
                       <thead><tr><th scope="col"></th>
-                        {#each doc.x as value,col}{@render point({row:null,col},i,value,min,max,true,undefined,size.xLabels[col])}{/each}
+                        {#each doc.x as value,col}{@render point({row:null,col},i,value,min,max,true,size.xLabels[col])}{/each}
                       </tr></thead>
                       <tbody>
                         {#each doc.cells as cells,row}
                           <tr>
-                            {@render point({row,col:null},i,doc.y[row],min,max,true,undefined,size.yLabels[row])}
-                            {#each cells as value,col}{@render point({row,col},i,value,min,max,true,tab.delta?.cells[row][col])}{/each}
+                            {@render point({row,col:null},i,doc.y[row],min,max,true,size.yLabels[row])}
+                            {#each cells as value,col}{@render point({row,col},i,value,min,max)}{/each}
                           </tr>
                         {/each}
                       </tbody>
@@ -2241,7 +2291,7 @@
                   <div class="legend">
                     {delta?-Number(delta.extent.toPrecision(5)):minLabel}<span style:background={colors?"linear-gradient(to right,"+(delta?.stops??(palettes[paletteName])).join(",")+")":"var(--line)"}></span>
                     {delta?Number(delta.extent.toPrecision(5)):maxLabel}
-                    {#if delta&&tab.percent}<div>%</div>
+                    {#if delta&&tab.displayMode==="Percent"}<div>%</div>
                     {:else if !(current?raw:tab.raw) && doc.unit}<div class="unit" title={doc.unit}>{doc.unit}</div>{/if}
                     {#if current && selection}
                       {@const rows=selection.bottom-selection.top+1}
@@ -2309,7 +2359,7 @@
       </div>
     </section>
     <div role="presentation" class="splitter right" onpointerdown={e=>resizeDock(e,"right")}></div>
-    <Inspector flagBit={currentTab?.flagBit} detailText={pos.row!==null && pos.col!==null?currentTab?.delta?.cells[pos.row]?.[pos.col]?.title:undefined} {grid} {pos} {selection} {raw} openTable={n=>show(grid,n)} {compare} {overlay} metadataOnly={numeric && !currentTab?.hasCursor} editing={draft!==null} busy={working} {cancel}/>
+    <Inspector flagBit={currentTab?.flagBit} detailText={(currentTab?.localMode || currentTab?.reference) && pos.row!==null && pos.col!==null?currentTab.delta?.cells[pos.row]?.[pos.col]?.title:undefined} {grid} {pos} {selection} {raw} openTable={n=>show(grid,n)} {compare} {sourceDelta} {overlay} metadataOnly={numeric && !currentTab?.hasCursor} editing={draft!==null} busy={working} {cancel}/>
   </main>
   {#if bitEditor && grid && value.raw!==null && grid.raw_signed!=null}
     <BitEditor bind:this={bitsDialog} name={grid.table} raw={value.raw} width={value.width} signed={grid.raw_signed}
@@ -2362,7 +2412,7 @@
 </dialog>
 
 {#if choosing && grid && currentTab}
-  <TableChooser {docs} {grid} pick={(id,index)=>{compared=false;pair=[];setReference(currentTab!,docs[id],index);}} onClose={()=>{choosing=false;void focusGrid();}}/>
+  <TableChooser {docs} {grid} pick={(id,index)=>{compared=false;pair=[];currentTab!.localMode=undefined;setReference(currentTab!,docs[id],index);}} onClose={()=>{choosing=false;void focusGrid();}}/>
 {/if}
 {#if comparingImages}
   <CompareImages {docs} {openPair} onClose={()=>comparingImages=false}/>

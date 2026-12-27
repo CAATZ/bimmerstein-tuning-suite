@@ -7,7 +7,8 @@ await runPilot(async page=>{
   const cdp=await page.context().newCDPSession(page);
   async function resize(width,height,percent){
     await cdp.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:scale,mobile:false});
-    await page.evaluate(value=>document.documentElement.style.fontSize=value+"%",percent);
+    // Match setTheme's 87.5% root font at 100% UI size.
+    await page.evaluate(value=>document.documentElement.style.fontSize=value*.875+"%",percent);
     await page.evaluate(()=>document.fonts.ready);
   }
   const dialog=page.getByRole("dialog",{name:"Map Studio",exact:true});
@@ -36,6 +37,8 @@ await runPilot(async page=>{
   assert.equal(await button("Reset zoom").innerText(),manual,"A layer change must keep the chosen zoom");
   await button("Fit").click();
   const initial=await bounds();
+  const textSize=()=>dialog.evaluate(el=>getComputedStyle(el).fontSize);
+  const initialText=await textSize();
   for(const [w,h,font] of [[540,360,125],[480,320,100],[1000,700,100]]){
     await resize(w,h,font);
     assert.ok(await dialog.getByRole("group",{name:"Task",exact:true}).evaluate(el=>el.scrollWidth<=el.clientWidth+1),
@@ -71,6 +74,7 @@ await runPilot(async page=>{
       }));
     }
   }
+  assert.equal(await textSize(),initialText,"Compare Fit at the same text size");
   assert.deepEqual(await bounds(),initial,"Returning to the original dimensions restores the initial MAF fit");
   assert.deepEqual(initial.slice(0,2),initial.slice(2),"Fit shows all 256 folded points");
   await button("Cancel").click();

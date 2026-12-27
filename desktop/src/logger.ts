@@ -169,6 +169,10 @@ export type AnalysisSource={session:number;count:number;interval?:Interval};
 export type CorrectionMessage={kind:"maf"|"injector";source:AnalysisSource;request:object};
 export type AnalysisTarget="Dyno"|"AFR"|"MAF"|"Injector";
 export type AnalysisSelection={interval:Interval;fromMs:number;toMs:number;source:string};
+
+export function isRecordingSelection(view:View,selection?:AnalysisSelection) {
+  return view.total!==null && selection?.interval.session===view.session;
+}
 export type Overview={samples:Sample[];units:[string,string][];count:number;origin:number;csv_warning:string|null};
 export function sampleAxis(samples:Sample[],comparison?:Overview) {
   const tied=(rows:Sample[])=>rows.length>1 && rows[0].timestamp_ms===rows.at(-1)!.timestamp_ms;

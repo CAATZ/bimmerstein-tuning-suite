@@ -1,5 +1,5 @@
 import {fixedEven,preciseText,stepDigits} from "./numeric.ts";
-import type { Position, View, Value } from "./document";
+import type { View, Value } from "./document";
 
 export type Rect = { x:number; y:number; width:number; height:number };
 // Allow for the caption controls and both edges of a minimized window.
@@ -94,8 +94,33 @@ function measureAxis(axis:Value[],raw:boolean,scale:number) {
   return result;
 }
 
+// Only shorten the comparison readout. Hover and the Inspector retain the full detail.
+export function compactComparison(text:string,limit:number){
+  if(text.length<=limit)return text;
+  if(text==="From zero")return limit>=3?"n/a":"∅";
+  const percent=text.endsWith("%");
+  const value=Number(percent?text.slice(0,-1):text);
+  if(!Number.isFinite(value))return "…";
+  if(value===0)return "0";
+  const sign=text.startsWith("+")?"+":value<0?"-":"";
+  const magnitude=Math.abs(value);
+  // The legend also identifies percent columns. Keep the unit in the cell
+  // whenever it fits alongside a signed number.
+  for(const unit of percent?["%",""]:[""]){
+    const room=limit-sign.length-unit.length;
+    for(let digits=Math.min(room,15);digits>0;digits--){
+      const rounded=magnitude.toPrecision(digits);
+      const short=Number(rounded)===magnitude?String(magnitude):rounded;
+      if(short.length<=room)return sign+short+unit;
+      const exponent=magnitude.toExponential(digits-1).replace("e+","e");
+      if(exponent.length<=room)return sign+exponent+unit;
+    }
+  }
+  return sign || "…";
+}
+
 // All measurements are in logical pixels. The browser handles physical monitor DPI once.
-export function measure(view:View, raw:boolean, compact:boolean, scale:number, points:number, comparison?:(p:Position)=>string, zoom=1) {
+export function measure(view:View, raw:boolean, compact:boolean, scale:number, points:number, zoom=1) {
   const entry=view.tables[view.active];
   const s=scale;
   const px=(n:number)=>Math.round(n*s);
@@ -104,13 +129,11 @@ export function measure(view:View, raw:boolean, compact:boolean, scale:number, p
   const text=(label:string)=>Math.ceil(context.measureText(label).width);
   context.font=12*s+'px "JetBrains Mono",Consolas,monospace';
   const x=measureAxis(view.x,raw,s),y=measureAxis(view.y,raw,s);
-  const sourceX=comparison?view.x.map((_,col)=>text(comparison({row:null,col}))):[];
-  const sourceY=comparison?view.y.map((_,row)=>text(comparison({row,col:null}))):[];
-  const widths=x.pixels.map((w,i)=>Math.max(w,sourceX[i]??0));
+  const widths=x.pixels;
   const headers=widths.map(w=>w+5);
   const columns=widths.map(w=>Math.max(px(compact?28:36),w+px(8))),content=headers.map(()=>0);
   // Row headers need two 3px insets, their border and a rounding pixel.
-  const side=Math.max(px(21),Math.max(...y.pixels,...sourceY)+Math.max(8,px(8)));
+  const side=Math.max(px(21),Math.max(...y.pixels)+Math.max(8,px(8)));
   context.font=12*s+'px "Segoe UI"';
   const category=entry.category?text(entry.category.toUpperCase())+px(30):0;
   context.font=20*s+'px "Segoe UI"';
@@ -123,22 +146,20 @@ export function measure(view:View, raw:boolean, compact:boolean, scale:number, p
   // fractional glyphs on long values, using at most the left padding.
   const digit=Math.round(advance);
   let min=Infinity,max=-Infinity,minLabel="",maxLabel="";
-  view.cells.forEach((cells,row)=>cells.forEach((v,col)=>{
+  view.cells.forEach(cells=>cells.forEach((v,col)=>{
     const value=raw?v.raw??v.real:v.real;
     const shown=label(v,raw,view.step);
     if(value<min){min=value;minLabel=shown;}
     if(value>max){max=value;maxLabel=shown;}
-    const caption=comparison?.({row,col});
     const digits=/^[+\-0-9.eE]+$/.test(shown);
     const width=digits?advance*shown.length:text(shown);
-    const captionWidth=caption?text(caption):0;
-    content[col]=Math.max(content[col],width,captionWidth);
+    content[col]=Math.max(content[col],width);
     const preferred=digits?Math.max(digit*shown.length,Math.ceil(width)-3):width;
-    columns[col]=Math.max(columns[col],px(8)+Math.max(preferred,captionWidth));
+    columns[col]=Math.max(columns[col],px(8)+preferred);
   }));
   // Match the 7–24 pt Qt setting, with smaller compact padding and the same minimum density.
-  const row=px(Math.max(compact?14:18,Math.round(font*1.31)+(compact?2:12))+(comparison?font+2:0));
-  const head=px(sourceX.some(Boolean)?30:26); // Axis labels use the UI font independently of the value font.
+  const row=px(Math.max(compact?14:18,Math.round(font*1.31)+(compact?2:12)));
+  const head=px(26); // Axis labels use the UI font independently of the value font.
   const frame=px(24);
   const floor=px(compact?30:42);
   let width=Math.max(px(348),heading+frame);
@@ -156,7 +177,7 @@ export function measure(view:View, raw:boolean, compact:boolean, scale:number, p
     height=px(206);
   }
   return {width,height,numeric,columns,headers,content,side,row,head,font:font*s,floor,min,max,
-    rows:view.cells.length,axisFont:12*s,comparison:!!comparison,
+    rows:view.cells.length,axisFont:12*s,advance,
     minLabel,maxLabel,xLabels:x.labels,yLabels:y.labels};
 }
 
@@ -165,7 +186,7 @@ export const gridFitLimit=140;
 // The frame uses preferred dimensions. Fit only changes the grid inside it, so
 // resizing never feeds yesterday's rounded widths back into the next measurement.
 export function fitGrid(size:ReturnType<typeof measure>,width:number,height:number,manual?:number,clientWidth=width,clientHeight=height){
-  const {font,head,rows,headers,content,comparison,axisFont}=size;
+  const {font,head,rows,headers,content,axisFont}=size;
   // offsetWidth/Height round fractional CSS pixels up or down. Leave a pixel
   // for rounding so a fitted grid cannot acquire scrollbars at fractional DPI.
   const room=Math.max(0,width-1);
@@ -174,8 +195,9 @@ export function fitGrid(size:ReturnType<typeof measure>,width:number,height:numb
   const minimum=Math.min(60,Math.ceil(900/font));
   const padding=(zoom:number)=>font*zoom<1100?1:3;
   // Keep the 3px edit corner clear even at the smallest zoom.
-  const column=(i:number,zoom:number)=>Math.max(headers[i],Math.ceil(content[i]*zoom/100)+Math.max(3,2*padding(zoom))+1);
-  const minimumRow=(zoom:number)=>Math.ceil(Math.max(axisFont,font*zoom/100*(comparison?1.85:1))*1.2)+1;
+  const inset=(zoom:number)=>Math.max(3,2*padding(zoom))+1;
+  const column=(i:number,zoom:number)=>Math.max(headers[i],Math.ceil(content[i]*zoom/100)+inset(zoom));
+  const minimumRow=(zoom:number)=>Math.ceil(Math.max(axisFont,font*zoom/100)*1.2)+1;
   let zoom=manual??100;
   if(manual===undefined && width>0 && height>0){
     const fits=(z:number)=>minimumRow(z)<=space &&
@@ -200,7 +222,9 @@ export function fitGrid(size:ReturnType<typeof measure>,width:number,height:numb
   const rowSpace=limited?Math.floor(((clientHeight||height)-head-1)/rows):space;
   const row=Math.max(minimumRow(zoom),manual===undefined && height>0?Math.min(preferred,rowSpace):preferred);
   const available=limited?(clientWidth||width)-1:room;
-  return {zoom,minimum,limited,padding:padding(zoom),font:font*zoom/100,row,columns:fitColumns(columns,size.side,size.floor,available)};
+  const fitted=fitColumns(columns,size.side,size.floor,available);
+  const characters=fitted.map(w=>Math.max(1,Math.floor((w-inset(zoom))*100/(size.advance*zoom))));
+  return {zoom,minimum,limited,padding:padding(zoom),font:font*zoom/100,row,columns:fitted,characters};
 }
 
 // Shrink padding before allowing horizontal scrolling. Never stretch short rows across a window.

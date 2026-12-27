@@ -743,6 +743,11 @@ fn scaled_curve_matches_polynomial_extension_and_electrical_model() {
     close(values[80], 19.583590161280565);
     close(values[245], 183.9852870871237);
     close(values[255], 199.36528551957173);
+    r.multiplier = -1.;
+    assert!(scale_maf(&r, &v).unwrap_err().contains("multiplier"));
+    r.multiplier = 0.;
+    assert_eq!(scale_maf(&r, &v).unwrap(), vec![0.; 256]);
+    r.multiplier = 1.1;
     r.series = 10000.;
     assert!(scale_maf(&r, &v).is_err());
     r.series = 0.;

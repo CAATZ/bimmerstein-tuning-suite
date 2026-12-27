@@ -180,9 +180,11 @@ await runPilot(async (page, dir) => {
   assert.equal((await donorValue.innerText()).trim(),(await page.locator('aside dt:text-is("Real") + dd').innerText()).trim());
   await cell(0,1).click();
   await page.getByLabel("Comparison value").selectOption("Difference");
-  assert.equal(await cell(0,1).locator("small").innerText(),"-59.25");
+  assert.match(await cell(0,1).locator("small").innerText(),/^-59(\.3|\.25)?$/);
+  assert.match(await cell(0,1).getAttribute("title"),/Δ -59\.25/);
   await page.getByLabel("Comparison value").selectOption("Percent");
-  assert.equal(await cell(0,1).locator("small").innerText(),"-117.91%");
+  assert.match(await cell(0,1).locator("small").innerText(),/^-(118|117\.9|117\.91)%$/);
+  assert.match(await cell(0,1).getAttribute("title"),/-117\.91\d*%/);
   await page.getByLabel("Comparison value").selectOption("Source");
   await button("Review import…").click();
   await dialog.getByText("50.25",{exact:true}).first().waitFor();

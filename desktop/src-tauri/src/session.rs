@@ -1112,6 +1112,18 @@ impl Session {
         })
     }
 
+    // An attached reference can be in use without being an open document.
+    fn protect_other_references(&self, id: usize, path: &Path) -> Result<(), String> {
+        for (other, rom) in self.roms.iter().enumerate() {
+            if other != id
+                && let Some(source) = &rom.source
+            {
+                source.protect_reference(path)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn recent(&self, id: usize) -> Option<files::Recent> {
         self.roms.get(id)?.source.as_ref().map(Source::recent)
     }
@@ -1133,6 +1145,7 @@ impl Session {
         if self.open_path(path).is_some() {
             return Err("Choose a copy name separate from the open files.".into());
         }
+        self.protect_other_references(id, path)?;
         let source = rom.source.as_ref().ok_or("Choose an imported ROM.")?;
         source.copy_to(&rom.doc, path)
     }
@@ -1259,6 +1272,7 @@ impl Session {
         if self.open_path(path).is_some_and(|other| other != id) {
             return Err("That file is already open. Choose another name.".into());
         }
+        self.protect_other_references(id, path)?;
         let rom = &mut self.roms[id];
         let pending = draft
             .as_ref()
@@ -1605,7 +1619,12 @@ impl Session {
         action: Action,
         windows: &[usize],
     ) -> Result<View, String> {
-        self.current(id, revision, table)?;
+        let current = self.current(id, revision, table)?;
+        if matches!(action, Action::Save { .. })
+            && let Some(source) = &current.source
+        {
+            self.protect_other_references(id, &source.path)?;
+        }
         if let Action::Save {
             as_name: Some(name),
             ..
@@ -2833,7 +2852,58 @@ mod tests {
         assert!(applied.dirty);
         assert_eq!(fs::read(output).unwrap()[2], 42);
         assert_eq!(fs::read(image).unwrap(), partial);
-        assert_eq!(fs::read(reference).unwrap(), full);
+        assert_eq!(fs::read(&reference).unwrap(), full);
+
+        // Another document must not export over the attached checksum reference.
+        let other_image = dir.path().join("other.bin");
+        let other_def = dir.path().join("other.xml");
+        fs::write(&other_image, b"OK012345").unwrap();
+        fs::write(&other_def, TEST_XML).unwrap();
+        let b = session
+            .load(&other_def, &other_image, None, None, None)
+            .unwrap();
+        let alias = dir.path().join("sub/../full.bin");
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        assert!(
+            session
+                .save_copy(b.id, b.revision, &b.table, &alias)
+                .is_err()
+        );
+        assert!(
+            session
+                .export(b.id, b.revision, &b.table, None, &reference)
+                .is_err()
+        );
+        assert_eq!(fs::read(&reference).unwrap(), full);
+        assert_eq!(session.save_path(b.id).unwrap(), other_image);
+        let copy = dir.path().join("other-copy.bin");
+        session
+            .save_copy(b.id, b.revision, &b.table, &copy)
+            .unwrap();
+        assert_eq!(fs::read(copy).unwrap(), b"OK012345");
+
+        // The full file can also be open as an editable document.
+        let full_def = TEST_XML
+            .replace(">0</internalidaddress>", ">6ffba</internalidaddress>")
+            .replace(">OK<", ">430055<");
+        fs::write(&other_def, full_def).unwrap();
+        let c = session
+            .load(&other_def, &reference, None, None, None)
+            .unwrap();
+        let err = session
+            .run(
+                c.id,
+                c.revision,
+                &c.table,
+                Action::Save {
+                    draft: Some(raw_draft("12")),
+                    as_name: None,
+                },
+            )
+            .err()
+            .unwrap();
+        assert!(err.contains("checksum reference"));
+        assert_eq!(fs::read(&reference).unwrap(), full);
     }
 
     #[test]

@@ -22,7 +22,7 @@ await runPilot(async page=>{
     await panel.getByRole("button",{name:"Close",exact:true}).click();
     await button("Update available").waitFor();
     await button("Update available").click();
-    await panel.getByText(/0.2.0-beta.3/).first().waitFor();
+    await panel.getByText("Available 0.2.0-beta.4",{exact:true}).waitFor();
     await page.screenshot({path:join(results,"available.png"),scale:"css"});
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().bottom<=innerHeight));
     await panel.getByRole("button",{name:"Download update"}).click();

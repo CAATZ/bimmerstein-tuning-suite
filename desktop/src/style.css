@@ -381,7 +381,15 @@ td,th {
 th { font-size:.88em; font-weight:500; color:var(--dim); position:sticky; z-index:1; }
 thead th { top:0; } th:first-child { left:0; } th[scope] { z-index:2; background:var(--bar) }
 
-td small { display:block; font-size:.85em; }
+.frame td .comparison-value {font:inherit}
+/* Local edit markers use the right edge. Comparison direction stays on the left. */
+.frame .scroll td[data-direction]:not(:has(input))::after {
+  content:"";position:absolute;pointer-events:none;left:1px;width:5px;
+  height:clamp(2px,(var(--row) - 1.2em - 1px) / 2,4px);
+  background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%);
+}
+.frame .scroll td[data-direction=up]::after {top:0}
+.frame .scroll td[data-direction=down]::after {bottom:0;transform:rotate(180deg)}
 [aria-selected=true] { background:#3a3f46; color:#e8eaed; }
 .light .scroll td[aria-selected=true] {background:#d2d5da;color:#1a1d22}
 .scroll .selecting td[aria-selected=true] {background:var(--decrease);color:black}
@@ -417,7 +425,6 @@ dialog { max-width:min(92vw,55em); max-height:90vh; overflow:auto; overflow-wrap
 .comparison label {min-width:0; display:flex; align-items:center; gap:6px}
 .comparison select {min-width:0; max-width:16em}
 .comparison small {color:var(--dim)}
-th small {display:block}
 th.tracked::after {content:""; position:absolute; bottom:0; left:0; right:0; height:3px; background:#31b7ed}
 
 /* Mixes containing CSS variables become invalid at computed-value time in WebView2 109. */

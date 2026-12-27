@@ -1,6 +1,6 @@
 # Build BimmerStein Tuning Suite for Windows x64
 
-Use the Beta 2 application source ZIP for all four Windows targets. The two dependency archives are for source review. The build uses the lockfiles to fetch complete packages.
+Use the Beta 3 application source ZIP for all four Windows targets. The two dependency archives are for source review. The build uses the lockfiles to fetch complete packages.
 
 - `Rust-dependencies.zip` includes unmodified registry archives and `notices/Rust-packages.csv`. The index gives each package's source path in the ZIP or its exact registry URL, SHA-256 digest and license notices.
 - `Frontend-dependencies.zip` contains selected runtime sources and notices. Its README identifies the complete upstream packages.

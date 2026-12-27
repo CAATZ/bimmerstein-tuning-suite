@@ -4,7 +4,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Destination,
-    [string]$Version = '0.2.0-beta.3'
+    [string]$Version = '0.2.0-beta.4'
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/UpdateManifest.ps1"

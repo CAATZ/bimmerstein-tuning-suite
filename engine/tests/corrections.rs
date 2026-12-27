@@ -257,6 +257,46 @@ fn maf_sample_fit_and_banded_preview_use_ordinary_document_history() {
 }
 
 #[test]
+fn maf_mode_tracks_the_active_definition_section_and_rejects_duplicates() {
+    let fit = calculate(&samples(), &request("maf")).unwrap();
+    let table = doc("MAF (2048 kg/hr Mode) (EDIT) [Partial BIN (24 KB)]")
+        .table()
+        .clone();
+    let switch = |section: &str, address| Table {
+        cols: 1,
+        x: Field::index("X"),
+        values: Field {
+            storage: Storage::U8,
+            address,
+            ..Field::index(&format!("MAF Mode - 2048 kg/hr [{section}]"))
+        },
+        kind: Kind::Switch(vec![(0, "Disabled".into()), (1, "Enabled".into())]),
+        ..table.clone()
+    };
+    let mut tables = vec![
+        table.clone(),
+        switch("Full BIN (256 KB)", 4),
+        switch("Partial BIN (24 KB)", 5),
+    ];
+    let bytes = vec![100, 100, 100, 100, 1, 0];
+    let mut d = Document::with_tables(bytes.clone(), tables.clone()).unwrap();
+    let mode = suite_engine::analysis::maf_mode(&d).unwrap();
+    assert_eq!(mode.index, Some(2));
+    assert!(preview(&d, &fit).unwrap_err().contains("MAF mode mismatch"));
+    d.select(2).unwrap();
+    d.edit(Target::Cell(0, 0), "Enabled").unwrap();
+    d.select(0).unwrap();
+    assert!(preview(&d, &fit).is_ok());
+    tables.push(switch("Partial BIN (24 KB)", 4));
+    let ambiguous = Document::with_tables(bytes, tables).unwrap();
+    assert!(
+        preview(&ambiguous, &fit)
+            .unwrap_err()
+            .contains("Multiple MAF")
+    );
+}
+
+#[test]
 fn tightly_clustered_distinct_voltages_cannot_support_high_order_correction() {
     let inputs: Vec<_> = (0..9).map(|i| sample(i, 1.8 + 0.005 * i as f64)).collect();
     let mut r = request("maf");

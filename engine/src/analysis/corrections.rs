@@ -593,7 +593,7 @@ pub fn preview(doc: &Document, report: &Report) -> Result<Preview> {
         .model
         .as_ref()
         .ok_or("A valid fit is required before preview.")?;
-    let known = recognized_role(name);
+    let known = recognized_role(maf::table_identity(name).0);
     let role = known.or(report.destination).ok_or(
         "Unrecognized table name. Select the correct table or choose its role for this review.",
     )?;

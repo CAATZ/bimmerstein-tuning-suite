@@ -32,6 +32,16 @@ await runPilot(async page=>{
   await page.getByRole("status").filter({hasText:/Saved 1 ROM.*1 skipped/}).waitFor();
   assert.equal(await readFile(paths[0],"utf8"),"OK912345");
   assert.equal(await readFile(paths[1],"utf8"),"OK212345");
+  // A description-only XML change keeps the same path, table count and definition ID.
+  await writeFile(def,(await readFile(def,"utf8")).replace("Mixture adjust","Engine trim"));
+  await id("table-1-0").click();
+  await page.keyboard.press("F5");
+  await page.getByRole("status").filter({hasText:/Reopened/}).waitFor();
+  await id("table-1-0").waitFor({state:"detached"});
+  await id("table-0-0").waitFor();
+  await tree.getByRole("searchbox").fill("Engine trim");
+  await id("table-1-0").waitFor();
+  assert.equal(await id("table-0-0").count(),0);
   await page.keyboard.press("Control+q");
   const prompt=page.getByRole("dialog",{name:"Unsaved changes"});
   await prompt.waitFor();

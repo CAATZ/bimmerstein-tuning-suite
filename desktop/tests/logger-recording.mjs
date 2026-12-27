@@ -110,6 +110,15 @@ await checkFiles();
 await runPilot(async page => {
   const {app,button,status} = await open(page);
   await selectDemo(app);
+  await button("Recording options").click();
+  await app.getByLabel("Trigger channel").selectOption("RPM");
+  await app.getByLabel("Trigger threshold").fill("");
+  await button("Recording options").click();
+  await status.getByText(/Enter a trigger threshold/).waitFor();
+  assert.ok(await button("Arm Logging").isDisabled());
+  await button("End demo").click();
+  await selectDemo(app);
+  // A blank threshold from the old source must not block the recorder below.
   if(await button("Channels").getAttribute("aria-expanded")==="false")await button("Channels").click();
   const profile = '<profile><logfilelocation dir="'+blocked.replaceAll("&","&amp;")+'"/><parameters><parameter id="RPM" livedata="selected"/></parameters></profile>';
   await app.getByRole("region",{name:"Channels"}).locator('input[accept=".xml"]').setInputFiles({

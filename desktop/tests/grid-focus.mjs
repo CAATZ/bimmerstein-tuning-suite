@@ -73,6 +73,21 @@ await runPilot(async page=>{
   await first.click({modifiers:["Control"]});
   await empty();
   console.log("Qt data-cell boundaries, wrapping, cursor and context selection passed.");
+  await key("Control+a");
+  await last.click({modifiers:["Control"]});
+  assert.deepEqual(await selected(),["cell-0-0","cell-0-1","cell-1-0"]);
+  await key("3");
+  await page.locator(".frame.active td input").waitFor();
+  await key("Enter");
+  const changed=page.locator(".frame.active td.changed");
+  await changed.first().waitFor();
+  assert.deepEqual(await changed.allInnerTexts(),["3.00","3.00","3.00"]);
+  assert.equal(await last.innerText(),"6.00");
+  await key("Control+z");
+  await changed.first().waitFor({state:"detached"});
+  await first.click();
+  await first.click({modifiers:["Control"]});
+  await empty();
   // A local keystroke should announce one result, without flashing a global progress message.
   const messages = await page.getByRole("status").evaluateHandle(el=>{
     const history=[];
@@ -128,7 +143,7 @@ await runPilot(async page=>{
   await focused(last);
   assert.deepEqual(await selected(),["cell-0-0","cell-1-1"]);
   await last.click({modifiers:["Control"]});
-  await focused(last);
+  await focused(first); // Direct entry must target the remaining cell.
   assert.deepEqual(await selected(),["cell-0-0"]);
   await first.click({modifiers:["Control"]});
   await empty();

@@ -64,7 +64,7 @@
   let name = $state("");
   let absolute = $state(false);
   let trigger = $state("");
-  let threshold = $state(0.5),triggerBelow=$state(false);
+  let threshold = $state<number | undefined>(0.5),triggerBelow=$state(false);
   const triggerUnits=$derived(trigger && view?.rows.find(row=>row.id===trigger)?.units);
   let layout=$state.raw<Dashboard>(defaultDashboard);
   let favoritesOnly=$state(false),selectedOnly=$state(false);
@@ -153,7 +153,8 @@
   const capturing=$derived(!!view?.capture);
   let locked = $derived(active || capturing || view?.playing || view?.connecting || pending);
   let ready = $derived(view?.connected && !view.ended && (view.armed || view.rows.some(r=>!r.problem && entries.has(r.id))));
-  let canLog = $derived(!pending && (ready || active));
+  const invalidThreshold = $derived(!!trigger && !Number.isFinite(threshold));
+  let canLog = $derived(!pending && ((ready && !invalidThreshold) || active));
   const recordAction=$derived(active?"Stop Logging":trigger?"Arm Logging":demo?"Record demo":
     simulation?"Record simulation":replay?"Record replay":playback?"Record playback":"Start File Logging");
   // Defer analysis panels until first use, then preserve their fields on tab changes.
@@ -211,7 +212,7 @@
       if(csvName && next.source==="CSV playback")next.source+=" · "+csvName;
       if (changedSource) {
         selectionOverlay=false;
-        trigger = ""; filter = ""; editing = "";triggerBelow=false;favoritesOnly=selectedOnly=false;
+        trigger = ""; threshold=.5; filter = ""; editing = "";triggerBelow=false;favoritesOnly=selectedOnly=false;
       }
       if (!view || rebuild || type === "select" || type === "openProfile") {
         await gaugeWarnings();
@@ -231,7 +232,7 @@
         trigger=next.trigger[0];
         threshold=next.trigger[1].value;
         triggerBelow=next.trigger[1].below;
-      }else if(trigger && view && !restart){
+      }else if(trigger && !invalidThreshold && view && !restart){
         const units=view.rows.find(r=>r.id===trigger)?.units;
         if(units!==next.rows.find(r=>r.id===trigger)?.units){
           try{
@@ -302,7 +303,7 @@
   function toggleLogging() {
     if (!canLog) return;
     if (active) void command("stop");
-    else void command("record", {name, absolute, trigger: trigger || null, threshold,below:triggerBelow});
+    else void command("record", {name, absolute, trigger: trigger || null, threshold:trigger?threshold:0,below:triggerBelow});
   }
 
   function finishSettings(){
@@ -739,7 +740,8 @@
             <strong>{view.recording ? "Recording" : view.armed ? "Armed" : "Stopped"} · <span aria-live="off">{view.recorded} {view.recorded === 1 ? "row" : "rows"}</span></strong>
             {#if active && !view.playing}<span>{view.port?"Polling paused":"Waiting for playback"}</span>{/if}
             {#if !active && view.connected && !view.ended && !ready}<span>Select a Poll channel to record.</span>{:else}<span class="metric" aria-live="off">{duration(view.elapsed_ms)}</span>{/if}
-            {#if trigger}<span class="metric">{trigger} {triggerBelow?"≤":"≥"} {threshold ?? "—"} {triggerUnits ?? ""}</span>{/if}
+            {#if invalidThreshold}<span>Enter a trigger threshold.</span>
+            {:else if trigger}<span class="metric">{trigger} {triggerBelow?"≤":"≥"} {threshold} {triggerUnits ?? ""}</span>{/if}
             {#if view.waiting && (view.playing || view.recorded)}<span>Waiting for data</span>{/if}
             {#if view.recording_path || name}<span class="destination" title={view.recording_path || name}>{view.recording_path?.split(/[\\/]/).pop() || name}</span>{/if}
           </div>
@@ -771,7 +773,7 @@
               <select id="direction" aria-label="Trigger direction" bind:value={triggerBelow} disabled={active}>
                 <option value={false}>At or above</option><option value={true}>At or below</option>
               </select>
-              <input aria-label="Trigger threshold" title="Trigger threshold" type="number" step="any" bind:value={threshold} disabled={active}/>{triggerUnits ?? ""}
+              <input aria-label="Trigger threshold" title="Trigger threshold" aria-invalid={invalidThreshold} type="number" step="any" bind:value={threshold} disabled={active}/>{triggerUnits ?? ""}
             </div>
           {/if}
         </svelte:element>

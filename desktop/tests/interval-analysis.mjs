@@ -40,16 +40,20 @@ await runPilot(async(page,dir)=>{
   assert.deepEqual(saved.slice(1).map(row=>Number(row.split(",")[0])),rows.map(row=>Number(row.split(",")[0])));
   await app.getByTestId("open-csv").setInputFiles(file);
   await app.getByText("0 / 230 samples",{exact:true}).waitFor();
-  await click("Review");
-  await click("Full recording");
-  await app.getByLabel("From row").fill("2");
-  await app.getByLabel("To row").fill("13");
-  await click("Show range");
-  await app.getByText("12 rows",{exact:true}).waitFor();
-  await click("Analyze selection…");
   const choose=app.getByRole("dialog",{name:"Analyze selection"});
-  await choose.getByText(/rows 2–13 · 43000–54000 ms/).waitFor();
-  await choose.getByRole("button",{name:"Dyno + ET"}).click();
+  async function analyzeRange(target) {
+    await click("Review");
+    await click("Full recording");
+    await app.getByText("230 rows",{exact:true}).waitFor();
+    await app.getByLabel("From row").fill("2");
+    await app.getByLabel("To row").fill("13");
+    await click("Show range");
+    await app.getByText("12 rows",{exact:true}).waitFor();
+    await click("Analyze selection…");
+    await choose.getByText(/rows 2–13 · 43000–54000 ms/).waitFor();
+    await choose.getByRole("button",{name:target,exact:true}).click();
+  }
+  await analyzeRange("Dyno + ET");
   // Compact windows already collapse this panel when switching to Dyno.
   if(await button("Channels").getAttribute("aria-expanded")==="true")await click("Channels");
   await app.getByRole("region",{name:"Channels",exact:true}).waitFor({state:"hidden"});
@@ -202,6 +206,23 @@ await runPilot(async(page,dir)=>{
   await app.getByRole("button",{name:"Use latest samples"}).click();
   await app.getByText(/2 recent samples/).first().waitFor();
   assert.ok(!await button("Review in editor").isVisible());
+  // Stopping replay leaves the file available but the recent readings stale.
+  await click("Choose source");
+  await app.getByRole("group",{name:"Logger sources"}).getByRole("button",{name:"Stop replay"}).click();
+  await button("Restart replay").waitFor();
+  assert.ok(await button("Analyze").isDisabled());
+  await analyzeRange("AFR");
+  await app.getByText("Mean AFR error 0.200").waitFor();
+  await click("Injector");
+  await click("Analyze");
+  await app.getByText(/1.000 ms/).first().waitFor();
+  await click("MAF");
+  await click("Analyze");
+  await maf.getByText(/11 accepted · 1 rejected/).waitFor();
+  await click("Review in editor");
+  await dialog.getByText(/Recording rows 2–13/).waitFor();
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  await dialog.waitFor({state:"hidden"});
   // A fixed CSV interval is immutable while its cursor moves. Missing intake
   // temperature must be opted out, and a bad speed reading stays a gap.
   const sparse=["Time (s),P18,P12,P8,P2,P58,E19,E13,E218,E23,P9",

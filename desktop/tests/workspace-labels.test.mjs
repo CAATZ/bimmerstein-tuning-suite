@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 globalThis.document={createElement:()=>({getContext:()=>({
   measureText(text){return {width:text.length*(this.font.startsWith("19px")?11.4:8)};}
 })})};
-const {measure,label,fitGrid,studioAxis}=await import("../src/workspace.ts");
+const {measure,label,fitGrid,studioAxis,compactComparison}=await import("../src/workspace.ts");
 delete globalThis.document;
 
 test("Studio keeps distinct close breakpoints and signed changes visible",async()=>{
@@ -54,13 +54,19 @@ test("display precision reveals a storage step with ties rounded to even",()=>{
   assert.equal(label(point(-.001,"-0"),false,1),"-0.001");
   assert.equal(label(point(0,"-0"),false,1),"-0");
 });
-test("comparison headers allow for source numbers on both axes",()=>{
-  const axis=[point(1,"1"),point(2,"2")];
-  const table={tables:[{kind:"3D"}],active:0,table:"Test",x:axis,y:axis,step:1,cells:[axis,axis]};
-  const size=measure(table,false,false,1,11,p=>p.row===null || p.col===null?"−100.125%":"0");
-  assert.ok(size.headers.every(w=>w>=9*8+5));
-  assert.ok(size.side>=9*8+7);
-  assert.ok(size.head>=28);
+test("comparison text fits the existing column without clipping signs or inventing zero",()=>{
+  assert.equal(compactComparison("+1.0017",7),"+1.0017");
+  assert.equal(compactComparison("+1.0017",5),"+1.00");
+  assert.equal(compactComparison("-117.91%",5),"-118%");
+  assert.equal(compactComparison("+8.3333%",5),"+8.3%");
+  assert.equal(compactComparison("45.00",3),"45");
+  assert.equal(compactComparison("+100%",4),"+100");
+  assert.equal(compactComparison("-0.000000013",5),"-1e-8");
+  assert.equal(compactComparison("+0.0012",2),"+");
+  assert.equal(compactComparison("From zero",4),"n/a");
+  assert.equal(compactComparison("From zero",2),"∅");
+  assert.equal(compactComparison("—",1),"—");
+  assert.equal(compactComparison("0%",1),"0");
 });
 
 test("text, hex and raw headers keep their own scale",()=>{
@@ -127,12 +133,14 @@ test("Fit uses both available dimensions and always starts from the measured map
   assert.equal(fitGrid(size,1500,850,220).zoom,220);
 });
 
-test("Fit keeps comparison lines and long curves legible at the zoom floor",()=>{
+test("Fit gives long curves one line at the zoom floor and budgets comparison characters",()=>{
   const axis=Array.from({length:256},(_,i)=>point(i));
   const size=measure({tables:[{kind:"2D"}],active:0,table:"MAF",x:axis,y:[point(0)],cells:[axis]},
-    false,false,1,11,()=>"−105.262%");
+    false,false,1,11);
   const fit=fitGrid(size,700,26+24);
   assert.equal(fit.zoom,60);
-  assert.ok(fit.row>=fit.font*1.2*(1+.85)+1);
-  assert.ok(fit.columns.every(w=>w>=9*8*.6+2*fit.padding+1));
+  assert.equal(size.head,26);
+  assert.ok(fit.row>=fit.font*1.2+1 && fit.row<=23);
+  assert.ok(fit.characters.every((n,i)=>n*8*.6+4<=fit.columns[i]));
+  assert.ok(fit.characters.some(n=>n<9));
 });

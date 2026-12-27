@@ -10,8 +10,9 @@
   const groups=$derived(docs.map(doc=>({
     doc,entries:doc.tables.flatMap((t,index)=>{
       if(t.hidden || t.kind==="Switch" || !(t.name+" "+(t.section??"")).toLowerCase().includes(query.trim().toLowerCase()))return [];
-      return [{key:doc.id+":"+index,label:t.name,
-        disabled:!all && (t.rows!==grid.y.length || t.cols!==grid.x.length)}];
+      const current=doc.id===grid.id && index===grid.active;
+      return [{key:doc.id+":"+index,label:t.name+(current?" (current)":""),
+        disabled:current || !all && (t.rows!==grid.y.length || t.cols!==grid.x.length)}];
     })
   })));
   const rows=$derived(docs.reduce((sum,d)=>sum+1+d.tables.length,0));

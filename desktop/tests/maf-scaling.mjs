@@ -120,6 +120,12 @@ await runPilot(async page=>{
   }
   await studio.getByLabel("Inside diameter unit").selectOption("in");
   assert.equal(await studio.getByLabel("Target",{exact:true}).inputValue(),"1.5");
+  const multiplier=studio.getByLabel("Flow multiplier");
+  await multiplier.fill("-1");
+  await button("Preview").click();
+  await studio.getByRole("alert").filter({hasText:"nonnegative flow multiplier"}).waitFor();
+  assert.ok(await button("Apply to table").isDisabled());
+  await multiplier.fill("1");
   await button("Preview").click();
   await studio.locator("button:enabled").filter({hasText:"Apply to table"}).waitFor();
   await button("Difference").click();
@@ -245,3 +251,32 @@ await runPilot(async page=>{
   assert.deepEqual(await readFile(bin),image);
   console.log("MAF mode, preset, voltage headers, manual destination and 256 saved words passed.");
 },["--open",bin],dir.path);
+
+// Combining a full and partial definition decorates both MAF table names.
+const dual=join(dir.path,"dual.bin"), whole=join(dir.path,"full.xml");
+const full=Buffer.alloc(0x40000);
+bytes.copy(full,0x14000);
+await writeFile(dual,full);
+await writeFile(whole,`<rom><romid><xmlid>TRANSFER</xmlid><submodel>MS41.1</submodel>
+<internalidaddress>14000</internalidaddress><internalidstring>OK</internalidstring><filesize>256kb</filesize></romid>
+<table type="1D" name="Full only" category="Fuel" storageaddress="20000"/></rom>`);
+await writeFile(join(dir.path,"settings.json"),JSON.stringify({definitions:[whole,def]}));
+await runPilot(async page=>{
+  page.setDefaultTimeout(4000);
+  const studio=page.getByRole("dialog",{name:"Map Studio"});
+  const button=name=>studio.getByRole("button",{name,exact:true});
+  await page.getByRole("searchbox").fill("MAF");
+  await page.getByTestId("table-0-0").click();
+  await page.getByTestId("window-0-0").getByTestId("cell-0-0").click();
+  await page.keyboard.press("Control+Shift+m");
+  await button("MAF scaling").click();
+  await studio.getByText(/MAF mode mismatch.*Disabled/).waitFor();
+  assert.match(await studio.locator(".destination-name").innerText(),/Partial BIN/);
+  await studio.getByLabel("Target",{exact:true}).fill("4");
+  await button("Preview").click();
+  await studio.getByRole("grid",{name:"Result"}).waitFor();
+  assert.ok(await button("Apply to table").isDisabled());
+  await button("Open MAF Mode Table").click();
+  await page.getByRole("button",{name:"Disabled",exact:true,pressed:true}).waitFor();
+},["--open",dual],dir.path);
+assert.deepEqual(await readFile(dual),full);

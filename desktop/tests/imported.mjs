@@ -83,6 +83,8 @@ await runPilot(async page => {
   await cell.dblclick();
   await cell.locator('input').fill('6.00');
   await button('Save').click();
+  // The draft reaches the grid before the separate disk write completes.
+  await page.getByRole('status').filter({hasText:'Saved · Imported CAL1.bin'}).waitFor();
   await cell.filter({ hasText: '6.00' }).waitFor();
   assert.equal(await dirty.count(), 0);
   expected[0x142] = 40;

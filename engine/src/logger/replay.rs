@@ -686,6 +686,14 @@ impl Session {
         poll
     }
 
+    fn reset_recording_status(&mut self) {
+        self.notice.clear();
+        self.recording_error = None;
+        self.recorded = 0;
+        self.first_recorded = None;
+        self.elapsed_ms = 0.;
+    }
+
     fn start(&mut self, name: &str, absolute: bool) -> Result<(), String> {
         // The Qt recorder freezes the checked channels in definition order at start.
         let mut order = self.indices.clone();
@@ -711,13 +719,9 @@ impl Session {
         let file = Recorder::start(dir, &columns, absolute, &file_name)
             .map_err(|e| format!("Could not start recording in {} — {e}", dir.display()))
             .inspect_err(|error| self.recording_error = Some(error.clone()))?;
-        self.recording_error = None;
+        self.reset_recording_status();
         self.path = Some(file.path.clone());
-        self.recorded = 0;
-        self.first_recorded = None;
-        self.elapsed_ms = 0.;
         self.recorder = Some(file);
-        self.notice.clear();
         Ok(())
     }
 
@@ -1076,8 +1080,7 @@ impl Session {
                     else {
                         return Err("Select a trigger channel and enter a valid threshold.".into());
                     };
-                    self.notice.clear();
-                    self.recording_error = None;
+                    self.reset_recording_status();
                     self.trigger = Some(Trigger {
                         index,
                         name,

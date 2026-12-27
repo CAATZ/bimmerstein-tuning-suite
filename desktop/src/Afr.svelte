@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import type { View,AnalysisSelection } from "./logger";
+  import { isRecordingSelection, type View, type AnalysisSelection } from "./logger";
 
   let { view,selection,active }: { view:View;selection?:AnalysisSelection;active:boolean } = $props();
   const labels=["< −0.5","−0.5 to <−0.2","−0.2 to <+0.2","+0.2 to <+0.5","≥ +0.5"];
@@ -15,6 +15,7 @@
     && (/^(afr|a\/f|kg\/kg)$/i.test(row.units.trim())
       || (!row.units && (/afr|air.fuel/i.test(row.name) || ["P58","P60"].includes(row.id))))));
   const available=$derived(channels.some(c=>c.id===actual) && channels.some(c=>c.id===target) && actual!==target);
+  const readable=$derived(view.connected || isRecordingSelection(view,selection));
   const points=$derived(result?.points??[]);
   const locations=$derived(new Set(points.map(([x,y])=>x+","+y)).size);
   const low=$derived(Math.floor(Math.min(...points.flat())));
@@ -24,7 +25,7 @@
   $effect(()=>{
     failure="";
     result=undefined;
-    if(!active || !available || !view.connected || (!selection&&(view.stale || !view.samples.length))) return;
+    if(!active || !available || !readable || (!selection&&(view.stale || !view.samples.length))) return;
     let current=true;
     invoke<Report>("afr",{actual,target,interval:selection?.interval})
       .then(r=>{if(current)result=r;})
@@ -51,7 +52,7 @@
   {#if failure}<p role="alert" class="failed">{failure}</p>
   {:else if !available}<p role="status">Select two distinct AFR channels for wideband and target readings.</p>
   {:else if result&&!result.paired}<p role="status">No paired readings in {result.total} samples. Check the selected channels and interval.</p>
-  {:else if !view.connected || !result}<p role="status">Waiting for paired readings from the same sample.</p>
+  {:else if !readable || !result}<p role="status">Waiting for paired readings from the same sample.</p>
   {:else}
     <div class="metrics copyable">
       <strong>Mean AFR error <b>{result.mean_afr_error?.toFixed(3)}</b></strong>

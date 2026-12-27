@@ -91,6 +91,28 @@ fn graph_export_reopens_with_millisecond_time_ids_units_and_gaps() {
 }
 
 #[test]
+fn rearming_a_trigger_starts_with_empty_recording_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut r = Replay::demo(dir.path().into()).unwrap();
+    let record = |trigger| Action::Record {
+        name: "test".into(),
+        absolute: false,
+        trigger,
+        threshold: 99999.,
+        below: false,
+    };
+    r.update(record(None)).unwrap();
+    r.update(Action::Step).unwrap();
+    r.update(Action::Step).unwrap();
+    let stopped = r.update(Action::Stop).unwrap();
+    assert_eq!(stopped.recorded, 2);
+    assert!(stopped.elapsed_ms > 0.);
+    let armed = r.update(record(Some("RPM".into()))).unwrap();
+    assert!(armed.armed && !armed.recording);
+    assert_eq!((armed.recorded, armed.elapsed_ms), (0, 0.));
+}
+
+#[test]
 fn below_trigger_and_elapsed_use_sample_time_even_for_absolute_recordings() {
     let dir = tempfile::tempdir().unwrap();
     let mut r = Replay::demo(dir.path().into()).unwrap();

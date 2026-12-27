@@ -139,7 +139,8 @@
   const edits=$derived(local.reduce((n,v,i)=>n+Number(v!==original[i]),0));
   const originalX=$derived(axis.map(c=>c.real).join(" "));
   const originalY=$derived(height===1?"":view.y.map(c=>c.real).join(" "));
-  const customAxes=$derived((x!==originalX || y!==originalY) && (x!==reviewedX || y!==reviewedY));
+  // Once a resampling preview is invalidated, its breakpoints are an unsaved draft again.
+  const customAxes=$derived((x!==originalX || y!==originalY) && (!result || operation!=="resample" || axesDraft));
   const tasks=$derived([
     {id:"edit",name:"Edit cells"},
     {id:"resample",name:"Resample axes"},

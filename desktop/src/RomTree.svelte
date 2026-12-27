@@ -18,10 +18,12 @@
     recent[key]=[doc.active,...(recent[key]??[]).filter(i=>i!==doc.active)].slice(0,24);
   }
   let descriptions=$state.raw<string[][]>([]);
+  let descriptionRevision=$state(0);
   const searching=$derived(!!filter);
   const directory=$derived(docs.map(d=>d.tables.length+"|"+d.path+"|"+d.definition).join("\n"));
   $effect(()=>{
     void directory;
+    void descriptionRevision;
     if(!searching){descriptions=[];return;}
     let live=true;
     invoke<string[][]>("table_descriptions").then(rows=>{if(live)descriptions=rows;}).catch(()=>{if(live)descriptions=[];});
@@ -36,6 +38,9 @@
   let expanded=$state<Record<string,boolean>>({});
   let branches:HTMLDivElement;
   export function reset(file:string){
+    // Reload can change descriptions without changing the directory signature.
+    descriptions=[];
+    descriptionRevision++;
     delete recent[file];
     for(const key in expanded)if(key===file || key.startsWith(file+"|"))delete expanded[key];
   }

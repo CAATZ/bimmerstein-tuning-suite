@@ -1,19 +1,18 @@
-# BimmerStein Tuning Suite 0.2.0 Beta 2 · Rust Preview
+# BimmerStein Tuning Suite 0.2.0 Beta 3 · Rust Preview
 
-Beta 2 shows where your calculated airflow curve reaches the table limit. See the first affected voltage, compare curves and decide whether to apply the capped values or revise your setup.
+Beta 3 makes it easier to tell what you changed and what differs between two BINs. Compare matching tables side by side, switch to your local edits, then return to the same comparison without losing your place.
 
 ## What’s new
 
-- **Airflow scaling** highlights every limited point and shows the requested and stored values side by side. Undo the entire change in one step.
-- **Map Studio** distinguishes limited cells from rounding in edits, resampling and repairs. Review the exact stored result before applying it to the ROM.
-- **Compare and import** lets you compare raw BINs without definitions, choose the donor table and review resampled values. Open files with unsupported XML checksum methods for read-only inspection.
-- **Logger** keeps valid CSV channels when individual readings are malformed. Analyze fixed file selections during playback, choose optional filters and review custom correction targets. Limited injector changes require confirmation.
-- **File recovery** lets you skip a failed save while keeping that ROM open.
-- **Software updates** in the Help menu checks for a newer version once a day by default. Automatic downloads are optional. Installation always asks first.
+- **Compare** switches between current values, absolute differences and percentages without resizing the grid. Hover or select a cell to see both values and the change. The arrows follow the active comparison, including changed breakpoints.
+- **Table editing** keeps direct entry on the highlighted cells after you Ctrl-click to exclude one. Reloading a ROM with **F5** also refreshes search results when a table description changes.
+- **File protection** prevents any open ROM from overwriting a full BIN attached as a checksum reference.
+- **Map Studio** asks before discarding custom breakpoints after a preview becomes outdated. Airflow scaling checks the operating mode in combined definitions and rejects negative flow multipliers.
+- **Logger** resets the row count and timer when you arm a new recording. Clearing a trigger threshold no longer interferes with recording once Trigger is off. Fixed CSV selections remain available for analysis after **Stop replay**.
 
 ## Getting started
 
-**Upgrading from Beta 1?** Download Beta 2 manually once. Close the editor and Logger before installing. Keep a backup of your files and settings.
+**Upgrading from Beta 2?** Choose **Help → Software updates…** or download the matching package. Beta 1 users can upgrade directly to Beta 3 with a manual download. Back up your files and settings, then close the editor and Logger before running Setup manually.
 
 - **Windows 10 or 11, 64-bit** — Run the `windows-x64` installer or extract the entire x64 portable ZIP into a fresh folder and run `BimmerStein-Tuning-Suite.exe`.
 - **Windows 10, 32-bit** — Run the `windows-x86` installer.

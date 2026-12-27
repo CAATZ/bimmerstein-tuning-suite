@@ -83,9 +83,11 @@ pub fn scale_maf(r: &MafRequest, dest: &[f64]) -> Result<Vec<f64>> {
         .any(|v| !v.is_finite() || *v <= 0.)
         || !r.series.is_finite()
         || r.series < 0.
-        || !r.multiplier.is_finite()
     {
-        return Err("Check positive inside diameters, pull-up resistance, nonnegative series resistance and flow multiplier.".into());
+        return Err("Use positive inside diameters and pull-up resistance, and nonnegative series resistance.".into());
+    }
+    if !r.multiplier.is_finite() || r.multiplier < 0. {
+        return Err("Enter a nonnegative flow multiplier.".into());
     }
     let area = (to / from).powi(2);
     let ratio = r.pullup / (r.series + r.pullup);
@@ -207,12 +209,32 @@ pub struct MafMode {
     warning: bool,
 }
 
+// Combined XML definitions append a frame label to each table's display name.
+// Other bracketed text belongs to the original calibration name.
+pub(super) fn table_identity(name: &str) -> (&str, Option<&str>) {
+    if let Some((base, section)) = name.rsplit_once(" [")
+        && section.ends_with(")]")
+        && (section.starts_with("Partial BIN (") || section.starts_with("Full BIN ("))
+    {
+        return (base, Some(section));
+    }
+    (name, None)
+}
+
 pub fn maf_mode(doc: &Document) -> Result<MafMode> {
-    let name = &doc.table().values.name;
+    let (name, section) = table_identity(&doc.table().values.name);
     let expected = ["2048", "1024"].into_iter().find(|s| name.contains(s));
-    let mut states = doc.tables().iter().enumerate().filter(|(_, t)| {
-        t.values.name == "MAF Mode - 2048 kg/hr" && matches!(t.kind, Kind::Switch(_))
+    let switches = doc.tables().iter().enumerate().filter_map(|(index, t)| {
+        if !matches!(t.kind, Kind::Switch(_)) {
+            return None;
+        }
+        let (name, scope) = table_identity(&t.values.name);
+        (name == "MAF Mode - 2048 kg/hr").then_some((index, scope))
     });
+    // Prefer the destination's own section. A single shared switch may only
+    // be defined in the other section, but never guess between duplicates.
+    let local_found = switches.clone().any(|(_, scope)| scope == section);
+    let mut states = switches.filter(|(_, scope)| !local_found || *scope == section);
     let Some((index, _)) = states.next() else {
         return Ok(MafMode {
             index: None,

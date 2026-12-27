@@ -790,7 +790,7 @@ fn correction_report(
         .map_err(|_| "Logger unavailable.")?
         .update(logger::Action::Status)?;
     let fixed = view.total.is_some() && source.interval.is_some();
-    if !view.connected || (view.playing && !fixed) || !view.error.is_empty() {
+    if (!fixed && (!view.connected || view.playing)) || !view.error.is_empty() {
         return Err("Pause the logger before analyzing samples.".into());
     }
     if view.session != source.session
