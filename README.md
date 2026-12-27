@@ -65,13 +65,14 @@ Beta 1 users can upgrade directly with a manual download. Installation asks for 
 | Windows 7 SP1 · Experimental | [Setup x64](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-win7-x64-experimental-Setup.exe) · [Setup x86](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-win7-x86-experimental-Setup.exe) | — |
 
 Run Setup for your Windows account, or extract the entire portable ZIP and open
-`BimmerStein-Tuning-Suite.exe`. The packages are unsigned and require WebView2.
+`BimmerStein-Tuning-Suite.exe`. The packages are unsigned. Windows 10 and 11 use the system WebView2 Runtime.
 You can install Rust alongside Python in a separate folder. Rust keeps its own settings
 and does not require Python.
 
-**Windows 7 SP1** requires the Universal C Runtime (KB2999226 or later) and WebView2 Runtime 109
-before installation. WebView2 109 no longer receives security updates. The additional builds
-were tested on Windows 11. Native Windows 7 and 32-bit Windows installations remain unverified.
+**Windows 7 SP1** requires the Universal C Runtime (KB2999226 or later).
+Both experimental installers include WebView2 109 for this app only. This runtime no longer
+receives security updates. To update an existing Beta 4 installation on Windows 7, run the
+matching installer directly. Setup shows the destination and reuses the existing folder.
 
 ## Current capabilities
 
@@ -139,7 +140,7 @@ pwsh -NoProfile -File ./tools/Build-Portable.ps1
 ```
 
 The [source ZIP](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/BimmerStein-Tuning-Suite-0.2.0-beta.4-source.zip)
-includes build instructions for all four Windows targets. The [release](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4)
+covers the original Beta 4 builds. Use the [updated Windows 7 source](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/download/v0.2.0-beta.4/Win7-source.zip) for the refreshed installers. The [release](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4)
 includes dependency archives and SHA-256 checksums for all packages.
 
 Run `.\suite.exe --help` from the application folder to list the available commands.
