@@ -13,9 +13,10 @@
   let addButton:HTMLButtonElement;
   let files=$state.raw<Row[]>([]);
   let order=$state<number[]>([]);
+  let appliedOrder:number[]|undefined;
   let selected=$state(-1), dragged=-1;
   let message=$state(""), waiting=$state(false);
-  let pendingOpen=$state(false),environment=$state(false),pendingDrop=false;
+  let pendingOpen=$state<"dialog"|"queue"|null>(null),environment=$state(false);
   let choosingImage=$state("");
   let choice=$state(-1), choices=$state<string[]>([]), multiple=$state(false);
   const name=(path:string)=>path.split(/[\\/]/).at(-1);
@@ -43,8 +44,9 @@
   });
   const activeFile=$derived(files[order[selected]]);
 
-  export function show(resume=false){
+  export function show(resume:"dialog"|"queue"|null=null){
     pendingOpen=resume;
+    appliedOrder=undefined;
     void invoke<boolean>("environment_definitions").then(v=>environment=v);
     files=[]; order=[]; selected=-1;
     manager.showModal();
@@ -107,13 +109,20 @@
   async function apply(close:boolean){
     waiting=true;
     try {
-      await invoke("apply_definitions",{order:[...order]});
-      hasLibrary=!!order.length;
+      // The row IDs remain stable until the manager is reopened.
+      if(!appliedOrder || order.length!==appliedOrder.length || order.some((id,i)=>id!==appliedOrder?.[i])){
+        const snapshot=[...order];
+        await invoke("apply_definitions",{order:snapshot});
+        appliedOrder=snapshot;
+      }
+      hasLibrary=!!appliedOrder.length;
       environment=false;
       message="Applied";
       if(close){
+        const resume=pendingOpen;
+        pendingOpen=null;
         manager.close();
-        if(pendingOpen && hasLibrary)void open(pendingDrop);
+        if(resume && hasLibrary)void open(resume==="queue");
       }
     } catch(e){ message=String(e); }
     finally { waiting=false; }
@@ -145,8 +154,7 @@
     if(view)opened(view);
   }
   export async function open(startup=false,drop=false){
-    pendingDrop=drop && !hasLibrary;
-    if((drop || !startup) && !hasLibrary){show(true);return;}
+    if((drop || !startup) && !hasLibrary){show(drop?"queue":"dialog");return;}
     while(true){
       try {
         const result=await invoke<Opened|null>("open_image",{source:startup?"queue":"dialog"});
@@ -159,9 +167,10 @@
   }
 
   function closeManager(){
-    if(!pendingDrop)return;
-    pendingDrop=false;
-    void invoke("open_image",{source:"cancelQueue"}).catch(e=>failed(String(e)));
+    if(pendingOpen==="queue"){
+      void invoke("open_image",{source:"cancelQueue"}).catch(e=>failed(String(e)));
+    }
+    pendingOpen=null;
   }
 
   async function choose(){
@@ -175,10 +184,12 @@
   }
 </script>
 
-<dialog aria-label="Definition Manager" bind:this={manager} onclose={closeManager}>
+<dialog aria-label="Definition Manager" class:resume={pendingOpen!==null} bind:this={manager} onclose={closeManager}>
   <h2>Definition Manager</h2>
-  {#if pendingOpen && !hasLibrary}
-    <p>Add an XML or XDF, then select OK to open your ROM.</p>
+  {#if pendingOpen==="dialog"}
+    <p>{order.length?"Next, choose your ROM file.":"Add an XML or XDF definition, then choose your ROM file."}</p>
+  {:else if pendingOpen==="queue"}
+    <p>Add an XML or XDF definition to open the ROM files you dropped.</p>
   {:else}<p>Definition files, highest priority first. Drag to reorder.</p>{/if}
   {#if environment}<p>Using ECUEDITOR_DEFS for this session. Apply to use this list as the saved priority.</p>{/if}
   <div class="list" role="listbox" aria-label="Definition files" aria-busy={waiting}>
@@ -218,7 +229,9 @@
   {/if}
   {#if message}<p role="status">{message}</p>{/if}
   <div class="actions">
-    <button class="primary" disabled={waiting} onclick={()=>apply(true)}>OK</button>
+    <button class="primary" disabled={waiting || (pendingOpen!==null && !order.length)} onclick={()=>apply(true)}>
+      {pendingOpen==="dialog"?"Continue to Open ROM…":pendingOpen==="queue"?"Open dropped files":"OK"}
+    </button>
     <button disabled={waiting} onclick={()=>apply(false)}>Apply</button>
     <button onclick={()=>manager.close()}>Cancel</button>
   </div>
@@ -266,7 +279,15 @@
   .controls button:nth-child(3){margin-left:auto}
   .actions {position:sticky;bottom:-.8em;background:var(--panel);padding:.6em 0;margin-top:.4em}
   .actions button {min-width:6em}
+  @media(max-width:30rem){
+    .resume .controls {gap:var(--space-1)}
+    .resume .controls button {padding-inline:var(--space-1)}
+    .resume .actions {display:grid;grid-template-columns:1fr auto auto}
+    .resume .actions button {min-width:4em}
+    .resume .primary {white-space:normal;text-wrap:balance}
+  }
   @media(max-height:25rem){
+    .resume .list {min-height:2.5em}
     h2 {padding-block:.25em}
     p {margin:.35em 0}
     .controls {margin-top:.35em}

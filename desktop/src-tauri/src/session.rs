@@ -32,25 +32,33 @@ pub struct Draft {
     raw: bool,
 }
 
+fn selected<T>(
+    doc: &Document,
+    row: Option<usize>,
+    col: Option<usize>,
+    selection: Option<&Selection>,
+    map: impl Fn(Target) -> T,
+) -> Result<Vec<T>, String> {
+    if let Some(area) = selection {
+        return Ok(area
+            .positions(doc.table())?
+            .map(|(r, c)| map(Target::Cell(r, c)))
+            .collect());
+    }
+    let target = match (row, col) {
+        (Some(r), Some(c)) => Target::Cell(r, c),
+        (None, Some(c)) => Target::X(c),
+        (Some(r), None) => Target::Y(r),
+        _ => return Err("Choose a cell or breakpoint.".into()),
+    };
+    Ok(vec![map(target)])
+}
+
 impl Draft {
     fn edits(&self, doc: &Document) -> Result<Vec<(Target, &str)>, String> {
-        let text = self.text.as_str();
-        if let Some(area) = &self.selection {
-            return Ok(area
-                .positions(doc.table())?
-                .map(|(r, c)| (Target::Cell(r, c), text))
-                .collect());
-        }
-        Ok(vec![(self.target()?, text)])
-    }
-
-    fn target(&self) -> Result<Target, String> {
-        match (self.row, self.col) {
-            (Some(r), Some(c)) => Ok(Target::Cell(r, c)),
-            (None, Some(c)) => Ok(Target::X(c)),
-            (Some(r), None) => Ok(Target::Y(r)),
-            _ => Err("Choose a cell or breakpoint.".into()),
-        }
+        selected(doc, self.row, self.col, self.selection.as_ref(), |target| {
+            (target, self.text.as_str())
+        })
     }
 }
 
@@ -83,6 +91,12 @@ pub enum Action {
     },
     Checkpoint,
     Revert,
+    #[serde(rename = "revert_selection")]
+    RevertSelection {
+        row: Option<usize>,
+        col: Option<usize>,
+        selection: Option<Selection>,
+    },
     Undo,
     Redo,
     Select {
@@ -1645,6 +1659,7 @@ impl Session {
         let edited = match &action {
             Action::Undo => Some(true),
             Action::Edit { .. }
+            | Action::RevertSelection { .. }
             | Action::Redo
             | Action::Paste { .. }
             | Action::RawPaste { .. }
@@ -1675,6 +1690,14 @@ impl Session {
                 report = edited?;
             }
             Action::Transform { edit } => report = Some(rom.doc.apply_math(&edit)?),
+            Action::RevertSelection {
+                row,
+                col,
+                selection,
+            } => {
+                let targets = selected(&rom.doc, row, col, selection.as_ref(), |t| t)?;
+                rom.doc.revert_selection(targets)?;
+            }
             Action::Flag { offset, on } => {
                 if offset >= rom.flags(rom.doc.active()).len() {
                     return Err("Unknown flag.".into());
@@ -2922,6 +2945,66 @@ mod tests {
         let restored = session.run(0, 3, "Ignition", Action::Undo).unwrap();
         assert_eq!(restored.dirty_tables, [0]);
         assert!(restored.since_checkpoint.is_empty());
+    }
+
+    #[test]
+    fn revert_selection_restores_only_chosen_cells_and_breakpoints_with_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new(dir.path()).unwrap();
+        let table = "Ignition";
+        let run = |s: &mut Session, revision, action| {
+            s.run(0, revision, table, serde_json::from_value(action).unwrap())
+                .unwrap()
+        };
+        run(
+            &mut session,
+            0,
+            serde_json::json!({
+                "kind":"rawpaste", "row":0, "col":0, "text":"50\t51\n52\t53"
+            }),
+        );
+        let restored = run(
+            &mut session,
+            1,
+            serde_json::json!({
+                "kind":"revert_selection", "row":1, "col":1,
+                "selection":{"top":0,"left":0,"bottom":1,"right":1,"cells":[0,3]}
+            }),
+        );
+        assert_eq!(restored.patches[&0].len(), 2);
+        assert_eq!(
+            &session.roms[0].doc.bytes()[0x140..0x144],
+            &[10, 51, 52, 40]
+        );
+        assert_eq!(session.roms[0].doc.undo_depth(), 2);
+        session.run(0, 2, table, Action::Undo).unwrap();
+        assert_eq!(
+            &session.roms[0].doc.bytes()[0x140..0x144],
+            &[50, 51, 52, 53]
+        );
+        session.run(0, 3, table, Action::Redo).unwrap();
+        let axis = |value| Action::Edit {
+            draft: Draft {
+                col: None,
+                row: Some(1),
+                ..raw_draft(value)
+            },
+        };
+        session.run(0, 4, table, axis("70")).unwrap();
+        session.run(0, 5, table, Action::Checkpoint).unwrap();
+        session.run(0, 6, table, axis("80")).unwrap();
+        let point = run(
+            &mut session,
+            7,
+            serde_json::json!({
+                "kind":"revert_selection", "row":1, "col":null
+            }),
+        );
+        assert!(point.dirty && point.since_checkpoint.is_empty());
+        assert_eq!(point.patches[&0][0].value.raw, Some(70));
+        let undone = session.run(0, 8, table, Action::Undo).unwrap();
+        assert!(undone.can_undo && undone.can_redo);
+        assert_eq!(undone.patches[&0][0].value.raw, Some(80));
     }
 
     #[test]

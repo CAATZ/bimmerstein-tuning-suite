@@ -1,6 +1,6 @@
 # Build BimmerStein Tuning Suite for Windows x64
 
-Use the Beta 4 application source ZIP for all four Windows targets. The two dependency archives are for source review. The build uses the lockfiles to fetch complete packages.
+Use the Beta 5 application source ZIP for all four Windows targets. The two dependency archives are for source review. The build uses the lockfiles to fetch complete packages.
 
 - `Rust-dependencies.zip` includes unmodified registry archives and `notices/Rust-packages.csv`. The index gives each package's source path in the ZIP or its exact registry URL, SHA-256 digest and license notices.
 - `Frontend-dependencies.zip` contains selected runtime sources and notices. Its README identifies the complete upstream packages.
@@ -89,7 +89,7 @@ The script writes a local file only. For an authorized release, upload and verif
 
 ### Offline update rehearsal
 
-Use a disposable checkout and a fresh output folder. Run the Rust checks with PowerShell 7 available. The fixture generator makes a temporary in-memory key and inert sample files. No test signer, network or installation is needed outside this rehearsal.
+Use a disposable checkout and a fresh output folder. Run the Rust checks with PowerShell 7 available. The fixture generator makes a temporary in-memory key and inert sample files. It offers the next beta or patch version based on `tauri.conf.json`. Use `-Version` to override the offer. The UI rehearsal requires a version newer than the running app. No test signer, network or installation is needed outside this rehearsal.
 
 ```powershell
 cargo test --offline --locked --manifest-path desktop/src-tauri/Cargo.toml updates::tests

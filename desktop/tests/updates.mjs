@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import {runPilot,results,scale} from "./pilot.mjs";
 
 await using dir=await mkdtempDisposable(join(results,"Updates "));
-const fixture=!!process.env.BIMMERSTEIN_UPDATE_FIXTURE_DIR;
+const fixtureDir=process.env.BIMMERSTEIN_UPDATE_FIXTURE_DIR;
+const fixture=!!fixtureDir;
 await runPilot(async page=>{
   page.setDefaultTimeout(8000);
   const button=name=>page.getByRole("button",{name,exact:true});
@@ -19,10 +20,12 @@ await runPilot(async page=>{
   assert.ok(await automatic.isChecked());
   assert.ok(!await download.isChecked());
   if(fixture){
+    const {payload}=JSON.parse(await readFile(join(fixtureDir,"windows.json"),"utf8"));
+    const {version}=JSON.parse(Buffer.from(payload,"base64").toString("utf8"));
     await panel.getByRole("button",{name:"Close",exact:true}).click();
     await button("Update available").waitFor();
     await button("Update available").click();
-    await panel.getByText("Available 0.2.0-beta.4",{exact:true}).waitFor();
+    await panel.getByText(`Available ${version}`,{exact:true}).waitFor();
     await page.screenshot({path:join(results,"available.png"),scale:"css"});
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().bottom<=innerHeight));
     await panel.getByRole("button",{name:"Download update"}).click();

@@ -53,6 +53,8 @@
   const other=$derived(end===undefined?undefined:indexAt(end));
   const first=$derived(other===undefined?0:Math.min(point,other));
   const last=$derived(other===undefined?samples.length-1:Math.max(point,other));
+  const intervalCount=$derived(other===undefined||!samples.length?0:sequence(last)-sequence(first)+1);
+  const intervalHint=$derived(intervalCount?"Save original readings for all channels in the primary recording, including both endpoints":"Select an interval with A / B");
   const full=$derived(!!overview && overview.count>samples.length);
   const clock=$derived(samples.length?scaleLabels([samples[point].timestamp_ms,samples[other??point].timestamp_ms],15):[]);
   const elapsed=$derived(samples.length && !byIndex && origin!==0 ?
@@ -168,11 +170,14 @@
     }catch(e){if(current===generation)failure=String(e);}
     finally{if(current===generation)busy=false;}
   }
-  async function save(kind:"SVG"|"PNG"|"CSV",copy=false){
+  function saveInterval(){
+    if(intervalCount&&!busy)return save("CSV",false,selection().interval);
+  }
+  async function save(kind:"SVG"|"PNG"|"CSV",copy=false,selected?:Interval){
     failure="";
     try{
-      if(kind==="CSV" && overview) {
-        const text=await invoke<string|null>("graph_csv",{interval:interval(sequence(0),sequence(samples.length-1)),save:!copy});
+      if(kind==="CSV" && (overview||selected)) {
+        const text=await invoke<string|null>("graph_csv",{interval:selected??interval(sequence(0),sequence(samples.length-1)),save:!copy});
         if(text===null)await command("status",{});
         else await navigator.clipboard.writeText(text);
         return;
@@ -196,7 +201,8 @@
       {name:"Plot options…",run:()=>{menuTarget.focus();plot.configure();}},
       ...(["SVG","PNG","CSV"] as const).flatMap(kind=>[true,false].map(copy=>({
         name:(copy?"Copy ":"Save ")+kind,disabled:kind==="CSV"?!samples.length:!plotted,run:()=>save(kind,copy)
-      })))
+      }))),
+      {name:"Save interval as CSV",disabled:!intervalCount||busy,hint:intervalHint,run:saveInterval}
     ]);
   }
 </script>
@@ -321,6 +327,10 @@
             <i aria-hidden="true" class="save"></i>Save {kind}
           </button>
         {/each}
+        <small>{intervalCount?"A / B · "+intervalCount+(intervalCount===1?" row":" rows"):"Select an interval with A / B"}</small>
+        <button popovertarget="graph-export" popovertargetaction="hide" disabled={!intervalCount||busy} title={intervalHint} onclick={saveInterval}>
+          <i aria-hidden="true" class="save"></i>Save interval as CSV
+        </button>
       </svelte:element>
     </div>
     {#if statsOpen&&!stats&&!failure}<small role="status">Calculating statistics…</small>{/if}

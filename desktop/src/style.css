@@ -196,6 +196,9 @@ aside p {color:var(--warn)}
 .verbs {height:3.1667em;gap:var(--space-2);flex:none;padding:0 var(--space-3);overflow:auto;scrollbar-width:thin}
 .verbs button,.scalar button {height:max(var(--control-sm),2em);min-width:var(--control-sm);padding:0 var(--space-2);white-space:nowrap}
 .verbs .verb-icons,.verb-icons span {display:none}
+.difference-nav {display:inline-flex;align-items:center;gap:var(--space-1);flex:none}
+.difference-nav button {height:max(var(--control-sm),2em);min-width:max(var(--control-sm),2em);padding-inline:var(--space-1)}
+.difference-nav output {font:1em var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center}
 .grid-zoom{margin-left:auto;display:flex;align-items:center;flex:none;gap:var(--space-1)}
 .grid-zoom button{padding-inline:var(--space-1);min-width:max(var(--control-sm),2em)}
 .grid-zoom button:nth-child(2){min-width:3.75em;font-variant-numeric:tabular-nums}

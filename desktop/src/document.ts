@@ -94,6 +94,7 @@ type Draft = Position & { text: string; raw?: boolean; selection?: Area };
 export type Action =
   | {kind:"scalar";index:number;text:string|null}
   | { kind: "edit"; draft: Draft }
+  | ({kind:"revert_selection";selection?:Area} & Position)
   | { kind: "save"; draft: Draft | null; as_name?: string }
   | { kind: "select"; index: number }
   | { kind: "paste" | "rawpaste"; row: number; col: number; text: string }

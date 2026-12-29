@@ -4,10 +4,16 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Destination,
-    [string]$Version = '0.2.0-beta.4'
+    [string]$Version
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/UpdateManifest.ps1"
+if (!$PSBoundParameters.ContainsKey('Version')) {
+    $current = (Get-Content -Raw -LiteralPath "$PSScriptRoot/../desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json).version
+    # Advance the beta number for previews or the patch number for stable builds.
+    if ($current -cnotmatch '^(\d+\.\d+\.(?:\d+-beta\.)?)(\d+)$') { throw 'Unsupported desktop version.' }
+    $Version = $Matches[1] + ([long]$Matches[2] + 1)
+}
 if ($Version -cnotmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Use a release version.' }
 $dir = (New-Item -ItemType Directory -Path $Destination).FullName
 $key = [System.Security.Cryptography.RSA]::Create(3072)

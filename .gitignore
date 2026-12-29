@@ -1,5 +1,6 @@
 # Machine-local sources, test data and evidence
 /.local/
+/.*-attachments/
 /private/
 /output/
 /release/

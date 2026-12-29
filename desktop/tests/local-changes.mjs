@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import {join} from "node:path";
+import {runPilot,results,scale} from "./pilot.mjs";
+
+await runPilot(async page=>{
+  page.setDefaultTimeout(4000);
+  const first=page.getByTestId("cell-0-0"), last=page.getByTestId("cell-1-1"), axis=page.getByTestId("x-0");
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const item=name=>page.getByRole("menuitem",{name,exact:true});
+  const toggle=async()=>{
+    await button("Compare ▾").click();
+    await page.getByRole("menuitemcheckbox",{name:"Show Local Changes"}).click();
+  };
+  const move=async(direction,target,ordinal)=>{
+    await button(direction+" difference").click();
+    await page.locator(".frame.active [aria-current=true]:focus").waitFor();
+    assert.equal(await target.getAttribute("aria-current"),"true");
+    assert.equal(await page.getByRole("status",{name:"Local changes"}).innerText(),ordinal);
+  };
+  const changed=()=>page.locator(".frame.active td.changed").count();
+  await first.click();
+  await toggle();
+  assert.ok(await button("Next difference").isDisabled());
+  await first.click({button:"right"});
+  assert.ok(await item("Revert selection").isDisabled());
+  await page.keyboard.press("Escape");
+  // Start from a revert point different from disk, then change the grid and one breakpoint.
+  await first.press("PageUp");
+  await first.filter({hasText:"-15.75"}).waitFor();
+  await first.click({button:"right"});
+  await item("Set Revert Point").click();
+  await page.locator(".frame.active td.changed").waitFor({state:"detached"});
+  await first.press("Control+a");
+  await page.keyboard.press("PageUp");
+  await last.filter({hasText:"6.75"}).waitFor();
+  assert.equal(await changed(),4);
+  await axis.press("F2");
+  await axis.locator("input").fill("1632");
+  await axis.locator("input").press("Enter");
+  await page.locator("th.changed").waitFor();
+  await move("Previous",last,"5 / 5");
+  await move("Next",axis,"1 / 5");
+  await move("Next",first,"2 / 5");
+  await last.click({modifiers:["Control"]});
+  await first.click({button:"right"});
+  await item("Revert selection").click();
+  await first.filter({hasText:"-15.75"}).waitFor();
+  assert.equal(await last.innerText(),"6.00");
+  assert.equal(await changed(),2);
+  assert.equal(await page.locator("td[aria-selected=true]").count(),2);
+  await page.keyboard.press("Control+z");
+  await last.filter({hasText:"6.75"}).waitFor();
+  assert.equal(await changed(),4);
+  await page.keyboard.press("Control+y");
+  await last.filter({hasText:"6.00"}).waitFor();
+  await move("Previous",axis,"1 / 3");
+  await button("Edit menu").click();
+  await button("Revert selection").click();
+  await page.locator("th.changed").waitFor({state:"detached"});
+  await move("Next",page.getByTestId("cell-0-1"),"1 / 2");
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride",{width:1000,height:700,deviceScaleFactor:scale,mobile:false});
+  await page.waitForFunction(()=>innerWidth===1000);
+  await move("Next",page.getByTestId("cell-1-0"),"2 / 2");
+  await page.screenshot({path:join(results,"local-changes-"+scale+".png"),scale:"css"});
+  const fits=()=>page.locator(".frame.active").evaluate(frame=>{
+    const bar=frame.querySelector(".verbs"), summary=frame.querySelector(".axis.top small");
+    return bar.scrollWidth<=bar.clientWidth && summary.scrollWidth<=summary.clientWidth &&
+      bar.querySelector(".difference-nav button").offsetHeight===bar.querySelector(".compare-menu").offsetHeight;
+  });
+  assert.ok(await fits());
+  await button("Settings").click();
+  const settings=page.getByRole("dialog",{name:"Settings"});
+  await settings.getByLabel("Interface text").selectOption({label:"150%"});
+  await settings.getByRole("button",{name:"OK",exact:true}).click();
+  await settings.waitFor({state:"hidden"});
+  await move("Previous",page.getByTestId("cell-0-1"),"1 / 2");
+  await page.screenshot({path:join(results,"local-changes-large-"+scale+".png"),scale:"css"});
+  assert.ok(await fits());
+  await toggle();
+  assert.equal(await button("Next difference").count(),0);
+  await page.keyboard.press("Control+s");
+  await page.getByRole("status").filter({hasText:"Saved"}).waitFor();
+  console.log("Local cell and axis navigation, sparse revert, checkpoint, Undo and Redo passed.");
+});

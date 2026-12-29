@@ -1,6 +1,6 @@
 # BimmerStein Tuning Suite · Rust Preview
 
-This guide covers Rust Preview 0.2.0 Beta 4 for Windows. All new development is in Rust. The Python edition is deprecated.
+This guide covers Rust Preview 0.2.0 Beta 5 for Windows. All new development is in Rust. The Python edition is deprecated.
 
 **Moving from Python?** Install Rust in a separate folder. You can keep both editions installed. Rust uses its own settings, does not import Python settings automatically and cannot load Python plugins. Add your XML or XDF files in **Definition Manager** before opening a ROM.
 
@@ -13,7 +13,7 @@ Open **Help → User Manual** for a searchable, offline copy of this guide. Jump
 ## Open the right ROM
 
 1. Start `BimmerStein-Tuning-Suite.exe` for an empty workspace. To try generated examples, run `.\BimmerStein-Tuning-Suite.exe --demo` from PowerShell in the application folder. The examples disappear on exit.
-2. Press **Ctrl+O**. On first use, add your XML or XDF files in **Definition Manager**. Drag to reorder, or use **Move up** and **Move down**. The highest priority file goes first. Check the file status and choose **OK**.
+2. Press **Ctrl+O**. On first use, add your XML or XDF files in **Definition Manager**. Drag to reorder, or use **Move up** and **Move down**. The highest priority file goes first. Check the file status and choose **Continue to Open ROM…**. This saves the list and opens the ROM picker. You can also choose **Definitions…** on the welcome screen to save the list with **OK** without opening a ROM.
 3. Choose one or more images (`.bin`, `.hex` or `.rom`). Subsequent opens use the saved library. When more than one XDF matches or no definition matches, review the choices. Select a definition only if you know it applies to that ROM. For a one-time choice, use **File → Open with options…** to select a specific definition and image. XML can take an explicit **XML ID** and **Frame size in bytes**.
 4. Review **File → Definitions and ROM properties…** for identity, checksum status and warnings. Check whether the definition was matched automatically, selected from the library or specified directly. Confirm family, software version, dimensions and units. Size alone cannot identify a calibration. Generic XDFs may lack an identity check.
 
@@ -68,7 +68,8 @@ Click a cell or Tab into the grid from the description. Follow the highlighted r
 | Select or copy | Drag or use **Shift+arrows** for a rectangle. **Ctrl+click** toggles individual cells. **Ctrl+A** selects all data cells. **Ctrl+C** copies selected values, marking gaps with `x`. **Ctrl+V** pastes a block from the upper-left selected cell. **Ctrl+Shift+C** copies the complete table in defined units, including numeric axes. Pasting that whole table includes its breakpoints. **Edit → Copy as → Copy with axes (scaled)** labels a selection for spreadsheets. Keep the `[SelectionAxes]` corner when pasting it back. Only the selected values are pasted, in defined units. The dashed outline marks the last paste, including unchanged destinations. Gaps stay untouched. |
 | Change a selection | **Page Up/Down** uses the fine step. Hold **Shift** for the coarse step, or use **+** and **_**. In raw mode these steps are 1 and 2. Enter a Math operand and use **\*** in the grid to multiply. In small windows open **Set / Math…** for these controls. |
 | Check storage | **Scale** switches between defined units and **Raw Value**. **Cell Inspector** shows the defined value, raw value, definition address and file offset. The two addresses can differ. Locked fields and fixed axes stay read-only. Shared addresses can affect several tables. |
-| Undo or restore | **Ctrl+Z** and **Ctrl+Y** use the active table’s history. **Edit → Set revert point** sets Original and the change markers for this table and its axes. Edits still need saving. **Ctrl+Shift+Z** restores the point or the saved values. Both commands clear this table’s Undo and Redo history. Saving clears revert points. |
+| Undo or restore a selection | **Ctrl+Z** and **Ctrl+Y** use the active table’s history. Right-click the selected cells or an editable breakpoint and choose **Revert selection** to restore Original. This counts as one undoable edit, even for nonadjacent cells. |
+| Restore a whole table | **Edit → Set revert point** sets Original and the change markers for this table and its axes. Edits still need saving. **Ctrl+Shift+Z** restores the whole table to the revert point or saved values. Setting a revert point and reverting the whole table both clear this table’s Undo and Redo history. Saving clears revert points. |
 | Change the heatmap | Use the selector beside the color legend or Settings. Choose Classic Rainbow, Viridis, Inferno, Cividis or BimmerStein. Turn off **Color table values** for an unshaded grid. |
 
 **Raw Value** accepts whole decimal numbers and hexadecimal with a 0x prefix. A defined hexadecimal field accepts hexadecimal with or without that prefix. Direct editing and **Set to** use the same interpretation. Extra decimal places can expose the smallest stored increment. Check the unit beside a scalar.
@@ -125,7 +126,9 @@ In **Bytes**, right-click a value or press **Shift+F10** on a focused cell. **Co
 
 Click a matched name to open the pair. Check the destination and source before copying. Use **Reverse pair** to make the other ROM the destination. The arrows move to the previous or next difference.
 
-Use **Compare ▾ → Show Local Changes** to check edits since the table was opened or its last revert point was set. Blue marks decreases and red marks increases. A neutral grid marked **No local changes** means the table matches its local baseline, even if another BIN differs. In paired tables, **Previous difference** and **Next difference** visit only your changed cells and breakpoints while this view is active. Toggle the command again to return to the previous pair or table overlay. **Clear overlay** removes both local and table overlays.
+Use **Compare ▾ → Show Local Changes** to check edits against the saved values or the last revert point. Blue marks decreases and red marks increases. A neutral grid marked **No local changes** means the table matches its local baseline, even if another BIN differs.
+
+**Previous difference** and **Next difference** visit only changed cells and breakpoints while this view is active. Find the arrows beside **Compare** in a single table or in the comparison bar for a pair. The counter shows your position among the changes. Toggle **Show Local Changes** again to return to the previous pair or table overlay. **Clear overlay** removes both local and table overlays.
 
 Use **Compare To Table…** to pick another table from this BIN or any open BIN. Filter by name or section. **Show all shapes** enables mismatched sizes. The current table stays disabled. The comparison matches cells by position. Check breakpoints and units before interpreting it. When units are incompatible, inspect the source and destination separately. A striped cell can mean a missing reference or an undefined percentage. Click it to read the explanation under **Overlay** in the Inspector.
 
@@ -278,7 +281,8 @@ Right-click a heading and choose **Plot options…** to change that plot. The pl
 - Drag to pan. Wheel or right-drag to zoom. Work over one axis to change only that direction. With the plot focused, arrows pan, + and − zoom, and **Home** restores automatic ranges. Right-click for **View All** and additional copy commands.
 - **Plot options…** controls ranges, linked value scales, axis direction, points, grid lines, rectangle zoom, transforms and downsampling. Each representation remembers its options while you switch modes.
 - To compare when two recordings reached the same range, open **Plot options…** in **Comparison overlay**. Turn off **Auto** on the Y axis and enter a minimum and maximum. On the X axis, enable **Auto** and **Visible data only**. Logger fits the time axis to readings in that range from both matching traces.
-- **Export** lets you copy the graph as SVG or save it as SVG or PNG. **Save CSV** exports all loaded rows with original values and source timestamps in seconds, including the underlying rows for a file overview. To export a shorter recording, load that row range first. Cursor readings use original values. **File time** shows the cursor’s original timestamp in milliseconds. The elapsed axis counts seconds from the recording origin.
+- **Export** lets you copy the graph as SVG or save it as SVG or PNG. **Save CSV** exports all loaded rows with original values and source timestamps in seconds, including the underlying rows for a file overview. Cursor readings use original values. **File time** shows the cursor’s original timestamp in milliseconds. The elapsed axis counts seconds from the recording origin.
+- To save one pull, set **A / B** and choose **Export → Save interval as CSV** or right-click the graph. Check the row count above the command. The CSV includes both endpoints, intermediate samples and hidden recorded channels from the primary recording. To keep it after closing the editor, select it under **Temporary files** and choose **Export…**.
 
 ### Capture a Dyno or elapsed-time run
 

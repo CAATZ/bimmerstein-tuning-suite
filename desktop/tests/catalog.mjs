@@ -1,8 +1,21 @@
-import {mkdir,mkdtempDisposable,readFile,writeFile} from "node:fs/promises";
+import {mkdir,mkdtempDisposable,readFile,stat,utimes,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import assert from "node:assert/strict";
 import {runPilot,results,scale} from "./pilot.mjs";
 await mkdir(results,{recursive:true});
+await runPilot(async page=>{
+  page.setDefaultTimeout(4000);
+  const welcome=page.getByRole("region",{name:"Welcome"});
+  const manager=page.getByRole("dialog",{name:"Definition Manager"});
+  await welcome.getByRole("button",{name:"Open ROM…"}).click();
+  await manager.getByText("No definition files").waitFor();
+  const next=manager.getByRole("button",{name:"Continue to Open ROM…",exact:true});
+  assert.ok(await next.isDisabled());
+  await manager.getByRole("button",{name:"Cancel"}).click();
+  await welcome.getByRole("button",{name:"Definitions…"}).click();
+  await manager.getByRole("button",{name:"OK",exact:true}).click();
+  await manager.waitFor({state:"hidden"});
+},[]);
 await using dir=await mkdtempDisposable(join(results,"definition manager "));
 const file=name=>join(dir.path,name);
 const paths=["calibration-revision-00001.xml","calibration-revision-00002.xml","missing.xml"].map(file);
@@ -50,6 +63,16 @@ await launch(async page=>{
   await button("Cancel").click();
   const settings=JSON.parse(await readFile(profile,"utf8"));
   assert.deepEqual(settings.definitions,[paths[1],paths[0],paths[2]]);
+  // OK after Apply must not rewrite an unchanged definition list.
+  await button("File menu").click();
+  await button("Definition Manager…").click();
+  await button("Apply").click();
+  await dialog.getByText("Applied",{exact:true}).waitFor();
+  await utimes(profile,1,1);
+  const saved=(await stat(profile)).mtimeMs;
+  await button("OK").click();
+  await dialog.waitFor({state:"hidden"});
+  assert.equal((await stat(profile)).mtimeMs,saved);
   // Existing documents keep their original tables until reopened.
   await page.keyboard.press("Control+k");
   await page.getByRole("combobox",{name:"Go to Table"}).fill("mix");

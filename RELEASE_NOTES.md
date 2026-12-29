@@ -1,23 +1,23 @@
-# BimmerStein Tuning Suite 0.2.0 Beta 4 · Rust Preview
+# BimmerStein Tuning Suite 0.2.0 Beta 5 · Rust Preview
 
-Beta 4 makes it easier to follow the same cell across two BINs, check a resampled map against its source and compare the timing of two recorded runs.
+Beta 5 makes it easier to review your edits before saving a BIN and export a single pull from a longer recording.
 
 ## What’s new
 
-- **Paired maps** use one zoom level with **Shared scale** enabled. Choose **Fit** in either window to line up the rows and columns, even when one map has longer labels or values.
-- **Link selection** highlights the active row and column in both maps as soon as you pair them. Turn off **Shared scale** to zoom independently. Scrolling either map still follows the corresponding cells in the other.
-- **Map Studio** keeps Source and Result aligned when you open **Split view** or switch layers after scrolling. A longer value or breakpoint on one side now gets enough room on both sides.
-- **Logger** includes both recordings when fitting the time axis in **Compare CSV…**. With a manual Y range and **Visible data only** on the X axis, you can see when each recording reached that range.
+- **Review local changes.** Choose **Compare → Show Local Changes** and use the arrows to step through edited cells and breakpoints. A counter shows your position. This works in a single table or a pair. Toggle the view off to resume your previous comparison.
+- **Revert just the selection.** Right-click selected cells or an editable breakpoint and choose **Revert selection**. The editor restores the saved values or your last revert point and leaves other edits in place. One **Undo** brings the selection’s edits back, even for nonadjacent cells.
+- **Save part of a recording.** In Logger Review, place cursors **A** and **B** around a pull and choose **Export → Save interval as CSV**. The file includes both endpoints and all recorded channels from the primary log, including hidden channels. To keep the CSV after closing the editor, select it in **Temporary files** and choose **Export…**.
+- **First-time setup.** Definition Manager now tells you when the next step is to open a ROM. If you open **Definitions…** on its own, **OK** closes the manager. Confirming an unchanged list after **Apply** skips a second save.
 
 ## Getting started
 
-**Upgrading from Beta 2 or Beta 3?** Choose **Help → Software updates…** or download the matching package. Beta 1 users can upgrade directly to Beta 4 with a manual download. Back up your files and settings, then close the editor and Logger before running Setup manually.
+**Upgrading from Beta 2, 3 or 4?** Choose **Help → Software updates…** or download the matching package. Beta 1 users can upgrade directly to Beta 5 with a manual download. Back up your files and settings, then close the editor and Logger before running Setup manually.
 
 - **Windows 10 or 11, 64-bit** — Run the `windows-x64` installer or extract the entire x64 portable ZIP into a fresh folder and run `BimmerStein-Tuning-Suite.exe`.
 - **Windows 10, 32-bit** — Run the `windows-x86` installer.
-- **Windows 7 SP1, experimental** — Choose **Win7 x64** for 64-bit Windows or **Win7 x86** for 32-bit Windows. Both now include WebView2 109 for this app only. You still need the Universal C Runtime (KB2999226 or later). WebView2 109 no longer receives security updates.
+- **Windows 7 SP1, experimental** — Choose **Win7 x64** for 64-bit Windows or **Win7 x86** for 32-bit Windows. Both include WebView2 109 for this app only. You still need the Universal C Runtime (KB2999226 or later). WebView2 109 no longer receives security updates.
 
-Already running Beta 4 on Windows 7? Run the refreshed installer directly to get the included runtime. Setup shows the destination before installing and reuses an existing folder on upgrades. If a browser cache file is busy when you close the app, the Windows 7 build retries cleanup on the next launch. Windows 10 and 11 packages are unchanged and use the system WebView2 Runtime.
+Setup shows the destination before installing and reuses the existing folder on upgrades. Windows 10 and 11 packages use the system WebView2 Runtime.
 
 Setup installs for your Windows account. All builds share the same Rust profile. The executables are unsigned. The in-app updater verifies signed release information and checks the downloaded package before use.
 

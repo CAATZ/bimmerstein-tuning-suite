@@ -13,7 +13,7 @@
     <button {disabled} onclick={manage}>Definitions…</button>
     <button {disabled} onclick={logger}>Open Logger</button>
   </div>
-  <p>{library?"Drop a ROM here or press Ctrl+O. Open a parameter in the ROM tree to start editing.":"Choose Open ROM to add an XML or XDF, then select your file."}</p>
+  <p>{library?"Drop a ROM here or press Ctrl+O. Open a parameter in the ROM tree to start editing.":"Choose Open ROM to add an XML or XDF definition, then select your ROM file."}</p>
   {#if recent.length}
     <h2>Recent files</h2>
     <div class="recent">

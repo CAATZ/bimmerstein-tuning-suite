@@ -376,6 +376,35 @@ impl Document {
         self.revert_group(1)
     }
 
+    /// Restore exact storage bytes, keeping each changed word intact for Undo.
+    pub fn revert_selection(
+        &mut self,
+        targets: impl IntoIterator<Item = Target>,
+    ) -> Result<(), String> {
+        let table = self.table();
+        if table.locked || matches!(table.kind, Kind::Switch(_)) {
+            return Err("Choose an editable numeric table.".into());
+        }
+        let point = self.history[self.active].revert.as_deref();
+        let mut changes = Vec::new();
+        for target in targets {
+            let (field, index) = table.locate(target)?;
+            let offsets = field.offsets(index).ok_or("This axis is fixed.")?;
+            let first = table.checkpoint_start(target, index, field.storage.width());
+            let mask = field.storage.mask();
+            let word = offsets.enumerate().map(|(i, address)| Change {
+                address,
+                before: self.bytes[address],
+                after: point.map_or(self.saved[address], |p| p[first + i]),
+                mask,
+            });
+            if word.clone().any(|c| (c.before ^ c.after) & mask != 0) {
+                changes.extend(word);
+            }
+        }
+        self.apply_named(Self::merge_changes(changes)?, "Revert selection")
+    }
+
     /// Validate all masks before changing a single byte of a bitwise group.
     pub fn revert_group(&mut self, count: usize) -> Result<(), String> {
         let mut changes = Vec::new();

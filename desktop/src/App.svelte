@@ -635,9 +635,19 @@
     const {id,index}=peer;
     void show(docs[id],index);
   }
+  // Index this snapshot in navigation order once, independent of cursor moves.
+  const localChanges=$derived.by(()=>{
+    if(!currentTab?.localMode)return;
+    const ranks=new Map<Value,number>();
+    const visit=(v:Value)=>{if(v.change)ranks.set(v,ranks.size+1);};
+    grid.x.forEach(visit);
+    grid.y.forEach(visit);
+    grid.cells.forEach(row=>row.forEach(visit));
+    return ranks;
+  });
+  const changeRank=$derived(currentTab?.hasCursor?localChanges?.get(value):undefined);
   function nextDifference(dir:number){
-    if(!compare||!numeric||!editable)return;
-    const local=currentTab?.localMode;
+    if(!numeric||!editable)return;
     const count=grid.x.length+grid.y.length;
     const cols=grid.x.length, total=count+cols*grid.y.length;
     const start=pos.row===null?pos.col!:pos.col===null?cols+pos.row:count+pos.row*cols+pos.col;
@@ -645,14 +655,14 @@
       const i=(total+start+dir*step)%total;
       const p=i<cols?{row:null,col:i}:i<count?{row:i-cols,col:null}:{row:Math.floor((i-count)/cols),col:(i-count)%cols};
       const v=read(grid,p);
-      if(local){
+      if(localChanges){
         if(!v.change)continue;
-      }else{
+      }else if(compare){
         const other=read(compare,p);
         const differs=raw?v.raw!==other.raw||v.raw===null&&v.real!==other.real
           :v.real!==other.real||v.raw===null&&v.text!==other.text;
         if(!differs)continue;
-      }
+      }else return;
       select(p);void focusGrid();return;
     }
     status="No differences in this table";
@@ -902,6 +912,7 @@
         {name:"Copy as",items:copyOptions()},
         {name:"Import into active table…",icon:"import-table",run:()=>importing={},disabled:!editable||!grid||mode==="Switch"||grid.tables[grid.active].locked},
         {name:"Edit selection…",icon:"adjust",run:()=>commands?.show("Edit"),disabled:!canEdit},
+        revertSelectionItem(),
         {name:"Set revert point",separator:true,icon:"revert-flag",hint:"Set current values as Original and clear this table’s Undo and Redo",run:()=>run(grid,{kind:"checkpoint"},"Revert point set · table history cleared"),disabled:!editable||!grid},
         {name:"Revert table",icon:"undo-all",hint:"Restore the revert point or saved values and clear this table’s Undo and Redo",key:"Ctrl+Shift+Z",run:revert,disabled:!editable||!grid||grid.tables[grid.active].locked},
         {name:"Map Studio…",separator:true,icon:"map-studio",key:"Ctrl+Shift+M",run:()=>analysis=true,disabled:!editable||!numeric},
@@ -1530,7 +1541,7 @@
     return "Edits apply to the active BIN";
   }
   function localSummary(tab:Tab,compact=false){
-    if(tab.delta?.changed)return compact?"Local Δ":"Local changes · Δ from revert point";
+    if(tab.delta?.changed)return compact?"Local Δ":"Local changes";
     if(tab.view.x.some(v=>v.change) || tab.view.y.some(v=>v.change))return "Local axis changes only";
     return "No local changes";
   }
@@ -1594,6 +1605,7 @@
         ? [{name:"Bits / Hex…",run:()=>openBits(activeTab),disabled:!value.editable || !!block}]
         : []),
       {name:"Edit selection…",icon:"adjust",run:()=>commands?.show("Edit"),disabled:!canEdit},
+      revertSelectionItem(),
       ...tableActions(),
       ...copyOptions()
     ];
@@ -1606,6 +1618,22 @@
     if(inSelection(p))moveCursor(p);
     else select(p);
     void popup.open(e.clientX,e.clientY,contextItems());
+  }
+
+  function canRevertSelection(){
+    if(!editable || !grid || mode==="Switch" || grid.tables[grid.active].locked)return false;
+    if(!selection)return (!numeric || !!currentTab?.hasCursor) && value.editable && !!value.change;
+    const {top,left,bottom,right,cells}=selection;
+    if(cells)return cells.some(i=>grid.cells[Math.floor(i/grid.x.length)][i%grid.x.length].change);
+    for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++)if(grid.cells[r][c].change)return true;
+    return false;
+  }
+  function revertSelectionItem(){
+    return {name:"Revert selection",hint:"Restore only the selection to Original in one undoable edit",
+      disabled:!canRevertSelection(),run:()=>{
+        selected=shown;
+        void run(grid,{kind:"revert_selection",...pos,selection:selection??undefined},"Selection reverted");
+      }};
   }
 
   function revert(){
@@ -1710,7 +1738,7 @@
   async function run(doc: View, action: Action, message: string) {
     if (busy) return;
     saveAfterEdit = false;
-    localEdit = ["edit","undo","redo","transform","flag"].includes(action.kind);
+    localEdit = ["edit","undo","redo","transform","flag","revert_selection"].includes(action.kind);
     if(!localEdit)activity=action.kind==="save"?"Saving "+(action.as_name||doc.name)+"…":
       action.kind==="reopen"?"Reloading "+doc.name+"…":"Updating "+doc.table+"…";
     busy = true;
@@ -1723,10 +1751,10 @@
       update(applied);
       if(action.kind==="save")changed=changed.filter(id=>id!==doc.id);
       if(action.kind==="reopen"){corrected.maf[doc.id]?.clear();corrected.injector[doc.id]?.clear();}
-      if(currentTab && ["checkpoint","revert","reopen"].includes(action.kind))currentTab.pasted=undefined;
+      if(currentTab && ["checkpoint","revert","revert_selection","reopen"].includes(action.kind))currentTab.pasted=undefined;
       if(doc.id===shown)draft = null;
       // A fast Ctrl+S must use the just-applied revision of this same document.
-      if (saveAfterEdit && ["edit", "flag", "paste", "rawpaste", "undo", "redo","transform"].includes(action.kind)) {
+      if (saveAfterEdit && ["edit", "flag", "paste", "rawpaste", "undo", "redo","transform","revert_selection"].includes(action.kind)) {
         localEdit=false;
         if(doc.external){
           busy=false;
@@ -2097,6 +2125,28 @@
 
 <svelte:window onkeydown={shortcut} />
 
+{#snippet differenceControls()}
+  {@const disabled=!editable || localChanges?.size===0}
+  <div class="difference-nav" role="group" aria-label={localChanges?"Navigate local changes":"Navigate differences"}>
+    <button disabled={disabled} aria-label="Previous difference" title={localChanges?"Previous local change":"Previous difference"} onclick={()=>nextDifference(-1)}>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
+        <path d="m10 4-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+    {#if localChanges}
+      <output aria-label="Local changes" style:min-width={3+2*String(localChanges.size).length+"ch"}
+        title={changeRank?"Local change "+changeRank+" of "+localChanges.size:localSummary(currentTab!)}>
+        {localChanges.size?(changeRank??"–")+" / "+localChanges.size:"None"}
+      </output>
+    {/if}
+    <button disabled={disabled} aria-label="Next difference" title={localChanges?"Next local change":"Next difference"} onclick={()=>nextDifference(1)}>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
+        <path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+  </div>
+{/snippet}
+
 {#snippet point(p:Position,i:number,v:Value,min:number,max:number,paint=true,axisLabel?:string)}
   {@const tab=tabs[i]}
   {@const current=i===activeTab}
@@ -2229,9 +2279,8 @@
               <option value="axes">Copy axes and pad edges</option>
               <option value="resample">Resample to current axes</option>
             </select></label>
-            {#if compare && numeric}
-              <button disabled={!editable} aria-label="Previous difference" title="Previous difference" onclick={()=>nextDifference(-1)}>‹</button>
-              <button disabled={!editable} aria-label="Next difference" title="Next difference" onclick={()=>nextDifference(1)}>›</button>
+            {#if numeric && (compare || localChanges)}
+              {@render differenceControls()}
             {/if}
             {#if peer}
               <button disabled={!editable} onclick={reversePair} title="Make the other ROM the destination" aria-label="Reverse pair">⇄</button>
@@ -2288,6 +2337,9 @@
                 <button class="compare-menu" aria-label="Compare ▾" title="Compare table" aria-haspopup="menu" disabled={!editable} onclick={e=>dropdown(i,e,compareItems)}>
                   <span>Compare ▾</span><i style="--icon:url(/icons/compare.svg)"></i>
                 </button>
+                {#if current && localChanges && !donor}
+                  {@render differenceControls()}
+                {/if}
                 {#if entry.kind==="2D"}<button onclick={async()=>{if(await activate(i))toolbar("Surface");}}>Curve</button>{/if}
                 <div class="grid-zoom" role="group" aria-label="Grid zoom">
                   <button aria-label="Zoom grid out" title="Zoom out · Ctrl+−" onclick={()=>zoomGrid(tab,-10)} disabled={tab.gridSize.zoom<=tab.gridSize.minimum}>−</button>

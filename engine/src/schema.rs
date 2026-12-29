@@ -583,6 +583,17 @@ impl Table {
         }
     }
 
+    // A compact checkpoint follows stored_fields order even for mapped axes.
+    pub(crate) fn checkpoint_start(&self, target: Target, index: usize, width: usize) -> usize {
+        let cells = self.rows * self.cols * self.values.storage.width();
+        let start = match target {
+            Target::Cell(..) => 0,
+            Target::X(_) => cells,
+            Target::Y(_) => cells + self.cols * self.x.storage.width(),
+        };
+        start + index * width
+    }
+
     pub(crate) fn read(
         &self,
         target: Target,
@@ -614,18 +625,11 @@ impl Table {
             });
         };
         let raw = field.read_storage(offsets.clone(), bytes);
-        // A compact checkpoint follows stored_fields order even for mapped axes.
         let (baseline, original_offsets) = match revert {
             None => (saved, offsets.clone()),
             Some(point) => {
-                let cells = self.rows * self.cols * self.values.storage.width();
-                let start = match target {
-                    Target::Cell(..) => 0,
-                    Target::X(_) => cells,
-                    Target::Y(_) => cells + self.cols * self.x.storage.width(),
-                };
                 let width = field.storage.width();
-                let first = start + i * width;
+                let first = self.checkpoint_start(target, i, width);
                 (
                     point,
                     Offsets {

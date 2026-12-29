@@ -73,6 +73,33 @@ fn optional_math_preview_uses_storage_and_each_operation_is_one_step() {
 }
 
 #[test]
+fn revert_selection_restores_exact_words_and_preserves_unrelated_history() {
+    let mut d = sample();
+    let a = Target::Cell(0, 0);
+    let b = Target::Cell(0, 1);
+    d.edit_raw(a, 257).unwrap();
+    d.revert_point().unwrap();
+    d.edit_raw(a, 258).unwrap();
+    d.edit_raw(b, 1234).unwrap();
+    let prior = d.bytes().to_vec();
+    assert!(d.revert_selection([a, Target::X(0)]).is_err());
+    assert_eq!(d.bytes(), prior);
+    d.revert_selection([a]).unwrap();
+    assert_eq!(d.read(a).unwrap().raw, Some(257));
+    assert_eq!(d.read(b).unwrap().raw, Some(1234));
+    assert_eq!(d.undo_steps().next(), Some(("Revert selection", 1)));
+    d.revert_selection([a]).unwrap();
+    d.undo().unwrap();
+    assert_eq!(d.bytes(), prior);
+    d.redo().unwrap();
+    // The alternate view changed only the high byte of the restored word.
+    d.select(1).unwrap();
+    d.edit_raw(a, 513).unwrap();
+    d.select(0).unwrap();
+    assert!(!d.can_undo());
+}
+
+#[test]
 fn local_revert_moves_original_without_losing_pending_file_bytes_or_alias_baselines() {
     let mut d = sample();
     let p = Target::Cell(0, 1);

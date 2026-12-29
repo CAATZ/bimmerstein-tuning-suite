@@ -96,7 +96,9 @@ await runPilot(async page=>{
     assert.equal(await target.getAttribute("aria-current"),"true",direction+" difference should follow the displayed baseline");
   };
   await first.click();
-  await jump("Next",first);
+  assert.ok(await button("Next difference").isDisabled() && await button("Previous difference").isDisabled(),
+    "A source-only difference cannot be visited while showing local changes");
+  assert.equal(await first.getAttribute("aria-current"),"true");
   await first.press("PageUp");
   await page.locator('[data-testid="cell-0-0"][title*="+4.545"]').waitFor();
   await last.click();
@@ -111,6 +113,7 @@ await runPilot(async page=>{
   await page.getByText("Local axis changes only",{exact:true}).waitFor();
   await first.click();
   await jump("Next",axis);
+  assert.equal(await page.getByRole("status",{name:"Local changes"}).innerText(),"1 / 1");
   await page.keyboard.press("Control+z");
   await summary.waitFor();
   await compare("Show Local Changes");

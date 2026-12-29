@@ -1,12 +1,12 @@
 # BimmerStein Tuning Suite
 
-**[Download Rust Preview 0.2.0 Beta 4 for Windows](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.4)** · [Rust user guide](docs/USER_GUIDE.md) · [Report an issue](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
+**[Download Rust Preview 0.2.0 Beta 5 for Windows](https://github.com/CAATZ/bimmerstein-tuning-suite/releases/tag/v0.2.0-beta.5)** · [Rust user guide](docs/USER_GUIDE.md) · [Report an issue](https://github.com/CAATZ/bimmerstein-tuning-suite/issues)
 
 All new development is in Rust. The [Python edition](https://github.com/CAATZ/bimmerstein-tuning-suite/tree/main) is deprecated. You can keep both editions installed in separate folders. Rust keeps its own settings and does not require Python.
 
 The redesigned workspace brings tables, curves and 3D surfaces together in layouts you can save and reuse. Edit calibration files with XML or XDF definitions, compare ROMs, preview changes in Map Studio and analyze recorded logs.
 
-Beta 4 keeps matching maps aligned side by side. Use **Shared scale** to fit both grids together, or zoom in on one map and keep **Link selection** on to follow the same cell in both. [See what changed in Map Studio and Logger](RELEASE_NOTES.md).
+Beta 5 lets you step through edited cells and breakpoints, revert just the selection and save a single pull from a longer recording. [See what changed in the editor and Logger](RELEASE_NOTES.md).
 
 ## Choose a Windows download
 
@@ -14,7 +14,7 @@ Choose the package for your Windows installation from the release assets. All pa
 
 - **Windows 10 or 11, 64-bit** — Use the `windows-x64` installer or extract the entire portable ZIP and open `BimmerStein-Tuning-Suite.exe`.
 - **Windows 10, 32-bit** — Choose the `windows-x86` installer. Both modern architectures require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-- **Windows 7 SP1, experimental** — Choose **Win7 x86** for 32-bit Windows or **Win7 x64** for 64-bit Windows. Both installers include WebView2 109 for this application only. The Universal C Runtime (KB2999226 or later) is still required. WebView2 109 no longer receives security updates. Users with an earlier Beta 4 installer can run the refreshed installer directly.
+- **Windows 7 SP1, experimental** — Choose **Win7 x86** for 32-bit Windows or **Win7 x64** for 64-bit Windows. Both installers include WebView2 109 for this application only. The Universal C Runtime (KB2999226 or later) is still required. WebView2 109 no longer receives security updates.
 
 Setup installs for your Windows account. Launch the app from Start or the optional desktop shortcut. Each installer has its own program folder and uninstall entry. All Rust builds share settings. For direct FTDI access, the driver library must match the application's architecture.
 
